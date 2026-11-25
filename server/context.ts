@@ -10,8 +10,6 @@ import { ResendMailer } from './mail.js';
 import type { Mailer } from './mail.js';
 import { Resources } from './resources.js';
 import { Catalog } from './catalog.js';
-import { PublicTransport } from './transport.js';
-import type { Transport } from './transport.js';
 import { KeySharing } from './key-sharing.js';
 import { Objects, S3Objects } from './objects.js';
 import type { ObjectStore } from './objects.js';
@@ -28,7 +26,6 @@ import { Operations } from './operations.js';
 export interface Dependencies {
   db?: Database;
   mailer?: Mailer;
-  transport?: Transport;
   storage?: ObjectStore;
 }
 export async function createContext(config: Configuration, deps: Dependencies = {}, options: { migrate?: boolean } = {}) {
@@ -44,8 +41,7 @@ export async function createContext(config: Configuration, deps: Dependencies = 
     relations = new Relations(db, authorization, audit, principals, resources);
   const authentication = new Authentication(db, principals, authorization, audit, mailer, config),
     keyResets = new KeyResets(db, authorization, audit, config);
-  const catalog = await Catalog.load(resources, config),
-    transport = deps.transport ?? new PublicTransport(config.origin);
+  const catalog = await Catalog.load(resources, config);
   const custody = new Custody(resources, relations),
     connectionOperations = new ConnectionOperations(custody),
     oauthRelays = new OAuthRelays(resources, custody, config.origin, () => operations);
@@ -73,7 +69,6 @@ export async function createContext(config: Configuration, deps: Dependencies = 
     keyResets,
     resources,
     catalog,
-    transport,
     objects,
     integrations,
     requests,

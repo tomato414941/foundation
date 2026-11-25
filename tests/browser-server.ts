@@ -19,17 +19,6 @@ const context = await createContext(
     db: fixtureData.db,
     mailer: fixtureData.mailer,
     storage: new MemoryObjects(),
-    transport: {
-      async send(request) {
-        return {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          body: new TextEncoder().encode(
-            JSON.stringify({ message: 'Hello from the test service', method: request.method }),
-          ),
-        };
-      },
-    },
   },
 );
 const app = await buildApp(context);
