@@ -1,8 +1,8 @@
 import type { RegisteredForm } from './types';
 import { connectionForm } from './connections';
-import { variableForm } from './variables';
+import { itemForm } from './items';
 
 export const operationForms = new Map<string, RegisteredForm>([
   ['connection.connect', connectionForm], ['app.save', connectionForm],
-  ['variable.save', variableForm],
+  ['item.save', itemForm],
 ]);

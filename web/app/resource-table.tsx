@@ -41,10 +41,13 @@ export function ResourceTable({
           {items.map((item) => {
             const state = 'state' in item.data ? item.data.state : null;
             const stateBadge = state && <State value={state} />;
+            // An item is as large as what its hidden values seal.
+            const sealedSize = item.kind === 'item'
+              ? item.data.values.reduce((total, value) => total + (value.hidden ? value.bytes : 0), 0) : null;
             const Icon =
               item.kind === 'connection'
                 ? Link2
-                : item.kind === 'variable'
+                : item.kind === 'item'
                   ? KeyRound
                   : item.kind === 'object'
                     ? File
@@ -70,6 +73,11 @@ export function ResourceTable({
                           </p>
                         </>
                       )}
+                      {item.kind === 'item' && item.data.values.length > 1 && (
+                        <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">
+                          {item.data.values.map(value => value.name).join(', ')}
+                        </p>
+                      )}
                       {ownerNames && item.ownerId !== ownerId && (
                         <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">
                           {t('owner')}: {' '}
@@ -81,7 +89,7 @@ export function ResourceTable({
                       <div className="flex gap-2 text-xs text-muted-foreground sm:hidden">
                         {stateBadge}
                         {item.kind === 'object' && <Bytes value={item.data.size} />}
-                        {item.kind === 'variable' && <Bytes value={item.data.bytes} />}
+                        {sealedSize !== null && <Bytes value={sealedSize} />}
                       </div>
                     </div>
                   </div>
@@ -93,8 +101,8 @@ export function ResourceTable({
                     stateBadge
                   ) : item.kind === 'object' ? (
                     <Bytes value={item.data.size} />
-                  ) : item.kind === 'variable' ? (
-                    <Bytes value={item.data.bytes} />
+                  ) : sealedSize !== null ? (
+                    <Bytes value={sealedSize} />
                   ) : (
                     '—'
                   )}

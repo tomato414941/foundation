@@ -40,7 +40,8 @@ try {
   // The CLI of this release opens a value on this machine and hands it to a local command, which sees it masked
   // nowhere but in its own environment.
   const secret = 'release-input-' + crypto.randomUUID();
-  const input = await owner.custody.save({ id: crypto.randomUUID(), ownerId: owner.id, kind: 'variable' }, 'Release input', encode(secret));
+  const input = await owner.custody.saveItem({ id: crypto.randomUUID(), ownerId: owner.id, kind: 'item' }, 'Release input',
+    [{ name: 'value', hidden: true, bytes: encode(secret) }]);
   resources.push(input.id);
   const home = join(directory, 'cli');
   process.env.XDG_CONFIG_HOME = home;

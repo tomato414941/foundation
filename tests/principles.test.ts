@@ -23,9 +23,10 @@ type Flow = Awaited<ReturnType<typeof flowFixture>>;
 // Each way Foundation makes sealed content, depositing the same thing under the name given and returning what its
 // readers open.
 const ways = {
-  // A value entered by its owner, kept as a variable.
-  variable: { kind: 'variable', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
-    { name: 'variable.save', input: { ownerId: f.owner.actor.id, name } }, { value: encode('the same value') }))) },
+  // A value entered by its owner, kept as the hidden value of an item.
+  item: { kind: 'item', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
+    { name: 'item.save', input: { ownerId: f.owner.actor.id, name, values: [{ name: 'value', hidden: true }] } },
+    { values: [{ name: 'value', value: encode('the same value') }] }))) },
   // A private key entered for a connection to a server over SSH.
   ssh: { kind: 'connection', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
     fields: { host: 'server.example.test', user: 'deploy',
@@ -47,7 +48,7 @@ const ways = {
 type Way = keyof typeof ways;
 type Opened = { kind: string; content: Uint8Array };
 // A way of making each kind of item that keeps sealed content: a new kind does not compile until one is given above.
-const madeBy: Record<ProtectedKindName, Way> = { variable: 'variable', connection: 'connection', app: 'app' };
+const madeBy: Record<ProtectedKindName, Way> = { item: 'item', connection: 'connection', app: 'app' };
 
 function saved(result: unknown) {
   const resource = (result as { kind?: string; resource?: { id: string } }).resource;
@@ -57,7 +58,8 @@ function saved(result: unknown) {
 // An item as its reader opens it: its kind, and the content sealed for it.
 async function item(f: Flow, id: string): Promise<Opened> {
   const resource = await f.client.api.json('/api/resources/' + id, {}, Resource);
-  return { kind: resource.kind, content: await f.client.reveal(id) };
+  const { content } = await f.client.read(id);
+  return { kind: resource.kind, content: resource.kind === 'item' ? (await f.client.itemValue(content)).bytes : await f.client.open(content) };
 }
 // Deposits in a database of its own, with the randomness the client draws fixed, so that two deposits differ only in
 // the name. Ids drawn this way repeat between the two deposits, which is why they never share a database. Every request

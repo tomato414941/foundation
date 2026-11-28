@@ -1,10 +1,12 @@
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { enroll, fixture } from './support.js';
+import { enroll, fixture, openItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { Accounts } from '../server/accounts.js';
 import { hash } from '../shared/digest.js';
+import { resealItem } from '../shared/custody.js';
+import { decode } from '../shared/encryption.js';
 
 test('空のDBでは起動せず、移行コマンドで準備したDBで起動し、移行し直してもアカウントを保つ', async t => {
   const f = await fixture(); t.after(f.close);
@@ -86,4 +88,44 @@ test('移行で過去の依頼と実行結果を保ち、確認待ちの単独�
   const exported = entries.find(entry => entry.request?.id === pending).request;
   assert.equal(exported.operation.input.name, 'Pending project');
   assert.equal(entries.find(entry => entry.operation?.id === exported.performed.id).operation.requestId, pending);
+});
+
+test('移行で変数を値が1つのアイテムにし、封じた内容を開けるまま保ち、保存の記録と確認待ちの依頼もアイテムの保存にする', async t => {
+  const f = await fixture(); t.after(f.close);
+  const owner = await f.person('Owner'), sender = await f.person('Sender');
+  const kept = await f.keep(owner.actor, owner.actor.id, 'Kept value', 'kept-value');
+  // The database as it was before: the value is a variable, sealed as one document, which says its size itself.
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='019-items';
+    ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
+    UPDATE resource_custody SET content=jsonb_build_object('revision',content->'revision','updatedAt',content->'updatedAt',
+      'metadata',jsonb_build_object('bytes',999),'sealed',content->'values'->0->'sealed');
+    UPDATE resources SET kind='variable',data=jsonb_build_object('bytes',999) WHERE kind='item';
+    ALTER TABLE resources ADD CONSTRAINT resources_kind_check
+      CHECK (kind IN ('variable','connection','service','method','app','object'))`);
+  const saved = randomUUID(), asked = randomUUID();
+  const view = { id: kept.id, ownerId: owner.actor.id, kind: 'variable', name: 'Kept value', data: { bytes: 999 }, version: 1,
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), permissions: ['read'] };
+  await f.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record) VALUES($1,$2,$2,'variable.save','succeeded',$3)`,
+    [saved, owner.actor.id, await f.vault.encrypt({ actor: owner.actor, input: { ownerId: owner.actor.id, name: 'Kept value' },
+      result: view, proof: null, continuation: null, inFlight: false, submission: null }, 'operation:' + saved)]);
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at)
+    VALUES($1,$2,$3,$3,'pending',$4,now()+interval '1 day')`, [asked, sender.actor.id, owner.actor.id,
+    await f.vault.encrypt({ creatorActor: sender.actor, submission: null, operation: { name: 'variable.save',
+      input: { ownerId: owner.actor.id, name: 'Asked value', value: '' },
+      inputs: [{ pointer: '/value', label: 'Token', secret: true, multiline: false }] } }, 'request:' + asked)]);
+  await f.db.migrate(f.config);
+  await f.db.migrate(f.config);
+  const c = await createContext(f.config, { db: f.db });
+  const one = [{ name: 'value', hidden: true }], row = await c.resources.get(kept.id);
+  assert.deepEqual((await c.resources.view(owner.actor, row)).data, { values: [{ ...one[0], bytes: 10 }] });
+  const current = await c.custody.read(owner.actor, kept.id);
+  assert.equal(decode(await openItemValue(current.content, owner.keys)), 'kept-value');
+  // What it says of the value matches what is sealed, so its holder's device seals it again as it is.
+  await c.custody.put(owner.actor, { id: kept.id, name: 'Kept value', kind: 'item', ownerId: owner.actor.id, version: current.version,
+    content: await resealItem(current.content, owner.keys, await c.custody.recipients(row), current.content.revision + 1) });
+  const past = await c.operations.get(owner.actor, saved);
+  assert.deepEqual([past.name, past.input.values, (past.result as { kind: string }).kind], ['item.save', one, 'item']);
+  const pending = await c.requests.get(sender.actor, asked);
+  assert.deepEqual([pending.operation.name, pending.operation.input, pending.operation.inputs],
+    ['item.save', { ownerId: owner.actor.id, name: 'Asked value', values: one }, []]);
 });

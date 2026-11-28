@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './support.js';
+import { fixture, openItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { Accounts } from '../server/accounts.js';
-import { openItem, sealItem } from '../shared/custody.js';
+import { resealItem } from '../shared/custody.js';
 import { decode } from '../shared/encryption.js';
 
 test('他方のメールアドレスを確認してアカウントを統合し、保管した内容を引き継ぐ', async (t) => {
@@ -23,7 +23,7 @@ test('他方のメールアドレスを確認してアカウントを統合し�
   );
   let params = new URLSearchParams(new URL(f.mailer.sent.at(-1)!.link).hash.slice(1));
   await c.authentication.verifyEmail(params.get('challenge')!, params.get('token')!);
-  const variable = await f.keep(source.actor, source.actor.id, 'Saved value', 'merge-value');
+  const kept = await f.keep(source.actor, source.actor.id, 'Saved value', 'merge-value');
   await c.authentication.beginEmail(
     'merge@example.com',
     'browser',
@@ -42,13 +42,12 @@ test('他方のメールアドレスを確認してアカウントを統合し�
   assert.deepEqual(plan.recipients.map(recipient => recipient.id), [target.actor.id]);
   // The other account's key opens what it held, and the value is sealed for whoever uses what this account holds.
   const [item] = plan.protectedItems;
-  const moved = await sealItem(await openItem(item!.content, source.keys.privateKey, source.keys.publicKey), plan.recipients,
-    item!.content.revision + 1, item!.content.metadata);
-  await accounts.merge(target.actor, verified.mergeProof, { [variable.id]: { version: variable.version, content: moved } });
-  const row = await c.resources.get(variable.id);
+  const moved = await resealItem(item!.content, source.keys, plan.recipients, item!.content.revision + 1);
+  await accounts.merge(target.actor, verified.mergeProof, { [kept.id]: { version: kept.version, content: moved } });
+  const row = await c.resources.get(kept.id);
   assert.equal(row.owner_id, target.actor.id);
   assert.equal(
-    decode(await openItem((await c.custody.read(target.actor, row.id)).content, target.keys.privateKey, target.keys.publicKey)),
+    decode(await openItemValue((await c.custody.read(target.actor, row.id)).content, target.keys)),
     'merge-value',
   );
   assert.equal((await c.authentication.authenticate(source.token))?.id, target.actor.id);

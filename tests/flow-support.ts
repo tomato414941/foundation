@@ -15,7 +15,7 @@ import { canonical } from '../shared/digest.js';
 import { AppMaterial } from '../shared/connections.js';
 import { connectionMethod } from '../shared/connection-methods.js';
 import { visibleConnectionFields } from '../shared/connection-fields.js';
-import { encode } from '../shared/encryption.js';
+import { decode, encode } from '../shared/encryption.js';
 import { Connections } from '../runtime/connections.js';
 import { HttpBroker } from '../runtime/broker.js';
 import { openInputs } from '../runtime/inputs.js';
@@ -65,6 +65,11 @@ export async function flowFixture(respond: (request: OutboundRequest) => Outboun
       fields: visibleConnectionFields(connectionMethod(await method(methodId)).fields, fields),
     } });
   };
+  // An item with one hidden value, saved and opened as the owner's device does.
+  const keepValue = (name: string, value: string, options: { id?: string; previous?: Awaited<ReturnType<CustodyClient['read']>> } = {}) =>
+    client.saveItem({ id: options.id ?? crypto.randomUUID(), ownerId: f.owner.actor.id, kind: 'item' }, name,
+      [{ name: 'value', hidden: true, bytes: encode(value) }], { previous: options.previous });
+  const openValue = async (id: string) => decode((await client.itemValue((await client.read(id)).content)).bytes);
   async function start(input: { methodId: string; fields?: Record<string, string>; name?: string;
     scopes?: string[];
     connectionId?: string; appId?: string; aws?: AwsConnectionRequest }) {
@@ -102,6 +107,6 @@ export async function flowFixture(respond: (request: OutboundRequest) => Outboun
     }
   }
   return { ...f, ...context, context, app, api, client, connections, operations, runtimeConnections, journal, requests,
-    method, saveApp, start, authorize, saveConnection, tick, saved, inputs, http, transport, flows,
+    method, saveApp, keepValue, openValue, start, authorize, saveConnection, tick, saved, inputs, http, transport, flows,
     async close() { await app.close(); await f.close(); } };
 }

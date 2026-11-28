@@ -11,13 +11,15 @@ import { SealedContinuationStore } from './operation-continuations.js';
 import { keyholderOperations } from './keyholder-operations/index.js';
 
 export interface PrivateOperationInput {
-  value?: string | Uint8Array;
+  // What the values of an item hold, by name. A value left out keeps what it held.
+  values?: Array<{ name: string; value: string | Uint8Array }>;
   clientSecret?: string;
   fields?: Record<string, string>;
   scopes?: string[];
   aws?: AwsConnectionRequest;
 }
-export const OperationMaterial = z.object({ value: z.string().optional(), clientSecret: z.string().optional(),
+export const OperationMaterial = z.object({ values: z.array(z.object({ name: z.string(), value: z.string() }).strict()).optional(),
+  clientSecret: z.string().optional(),
   fields: z.record(z.string(), z.string()).optional(), scopes: z.array(z.string()).optional(), aws: AwsConnectionInput.optional() }).strict();
 export type OperationResultView = OperationRecordView | RequestRecordView | FlowProgress
   | { kind: 'saved'; resource: ResourceView; operationId: string };

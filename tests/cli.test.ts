@@ -7,12 +7,11 @@ import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { enroll, fixture } from './support.js';
+import { enroll, fixture, sealItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { Redactor, secretVariants } from '../cli/src/execute.js';
 import { encode, newIdentityKeys, publicPart, seal, wrap } from '../shared/encryption.js';
-import { sealItem } from '../shared/custody.js';
 import { CustodyClient } from '../shared/client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { OperationClient } from '../shared/operation-client.js';
@@ -88,7 +87,7 @@ async function cliFixture(environmentOverrides: Record<string, string> = {}, bun
   return { f, context, app, origin, directory, run, start, close, person };
 }
 
-test('CLIで登録して変数を保存し、コマンドへ渡して出力を伏せ、値を開いて書き出す', async (t) => {
+test('CLIで登録してアイテムを保存し、コマンドへ渡して出力を伏せ、値を開いて書き出す', async (t) => {
   const c = await cliFixture();
   t.after(c.close);
   const initialized = await c.run(['init', '--name', 'CLI test', '--origin', c.origin]);
@@ -96,15 +95,15 @@ test('CLIで登録して変数を保存し、コマンドへ渡して出力を�
   const identityPath = join(c.directory, 'foundation', 'identity.json');
   assert.equal((await stat(identityPath)).mode & 0o777, 0o600);
   assert.equal((await stat(join(c.directory, 'foundation'))).mode & 0o777, 0o700);
-  const kept = await c.run(['keep', 'CLI variable', '--stdin'], '変数-value/123');
+  const kept = await c.run(['keep', 'CLI item', '--stdin'], '値-value/123');
   assert.equal(kept.code, 0, kept.stderr);
   const resource = JSON.parse(kept.stdout);
-  assert.equal(resource.kind, 'variable');
-  assert.equal(resource.data.bytes, 16);
+  assert.equal(resource.kind, 'item');
+  assert.deepEqual(resource.data.values, [{ name: 'value', hidden: true, bytes: 13 }]);
   const output = join(c.directory, 'revealed.txt'),
     read = await c.run(['read', resource.id, '--output', output]);
   assert.equal(read.code, 0, read.stderr);
-  assert.equal(await readFile(output, 'utf8'), '変数-value/123');
+  assert.equal(await readFile(output, 'utf8'), '値-value/123');
   assert.equal((await stat(output)).mode & 0o777, 0o600);
   const fileRecord = join(c.directory, 'file-path');
   const inputs = JSON.stringify([
@@ -133,7 +132,7 @@ test('CLIで登録して変数を保存し、コマンドへ渡して出力を�
     exportResult = await c.run(['api', 'GET', '/api/principals/' + principalId + '/export', '--output', exported]);
   assert.equal(exportResult.code, 0, exportResult.stderr);
   assert.equal((await stat(exported)).mode & 0o777, 0o600);
-  assert.ok((await readFile(exported, 'utf8')).includes('CLI variable'));
+  assert.ok((await readFile(exported, 'utf8')).includes('CLI item'));
   const exportedResource = (await readFile(exported, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
     .find(item => item.type === 'resource');
   assert.equal(exportedResource.resource.id, resource.id);
@@ -143,10 +142,39 @@ test('CLIで登録して変数を保存し、コマンドへ渡して出力を�
   assert.deepEqual(JSON.parse(openedResult.stdout), { path: opened, sealed: [] });
   assert.equal((await stat(opened)).mode & 0o777, 0o600);
   const entries = (await readFile(opened, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 6]);
+  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 7]);
   const openedResource = entries.find(item => item.type === 'resource');
   assert.equal(openedResource.custody, undefined);
-  assert.equal(Buffer.from(openedResource.content, 'base64').toString('utf8'), '変数-value/123');
+  assert.deepEqual(openedResource.values.map((value: { name: string; content: string }) =>
+    [value.name, Buffer.from(value.content, 'base64').toString('utf8')]), [['value', '値-value/123']]);
+});
+
+test('CLIで名前を付けた値をアイテムに保存し、言わなかった値を保ち、名指した値を開き、隠した値だけを出力で伏せる', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  assert.equal((await c.run(['init', '--name', 'CLI values', '--origin', c.origin])).code, 0);
+  const kept = await c.run(['keep', 'Site login', '--shown', 'account=person@example.test', '--hidden', 'password=@-'], 'first-password');
+  assert.equal(kept.code, 0, kept.stderr);
+  const resource = JSON.parse(kept.stdout);
+  assert.deepEqual(resource.data.values, [{ name: 'account', hidden: false, text: 'person@example.test' },
+    { name: 'password', hidden: true, bytes: 14 }]);
+  const added = await c.run(['keep', 'Site login', '--hidden', 'code=1234', '--shown', 'account=other@example.test']);
+  assert.equal(added.code, 0, added.stderr);
+  const changed = JSON.parse(added.stdout);
+  assert.deepEqual([changed.id, changed.version], [resource.id, 2]);
+  assert.deepEqual(changed.data.values, [{ name: 'account', hidden: false, text: 'other@example.test' },
+    { name: 'password', hidden: true, bytes: 14 }, { name: 'code', hidden: true, bytes: 4 }]);
+  const read = await c.run(['read', resource.id, '--value', 'password']);
+  assert.equal(read.code, 0, read.stderr);
+  assert.equal(read.stdout, 'first-password');
+  const unnamed = await c.run(['read', resource.id]);
+  assert.equal(unnamed.code, 1);
+  assert.match(unnamed.stderr, /account, password, code/);
+  const executed = await c.run(['exec', '--inputs', JSON.stringify([
+    { name: 'ACCOUNT', source: { id: resource.id, output: 'account' } },
+    { name: 'PASSWORD', source: { id: resource.id, output: 'password' } }]), '--', process.execPath, '-e',
+    "process.stdout.write(process.env.ACCOUNT+'|'+process.env.PASSWORD)"]);
+  assert.equal(executed.code, 0, executed.stderr);
+  assert.equal(executed.stdout, 'other@example.test|[redacted]');
 });
 
 test('CLIは保存した複数の身元から既定の身元を切り替え、コマンドごとに指定した身元で実行する', async t => {
@@ -195,7 +223,7 @@ test('CLIの確認コードを承認し、同じAPIから所有者のリソー�
   assert.equal(status.code, 0, status.stderr);
   assert.ok(JSON.parse(status.stdout).principals.some((item: { id: string }) => item.id === owner.actor.id));
   const kept = await c.run(
-    ['keep', 'Owner variable', '--owner', owner.actor.id, '--stdin'],
+    ['keep', 'Owner item', '--owner', owner.actor.id, '--stdin'],
     'delegated-value',
   );
   assert.equal(kept.code, 0, kept.stderr);
@@ -213,7 +241,7 @@ test('CLIの確認コードを承認し、同じAPIから所有者のリソー�
   assert.equal(used.stdout, '[redacted]');
 });
 
-test('代理が持ち主の変数を保存すると、持ち主の別の代理が読み出しコマンドに渡す', async t => {
+test('代理が持ち主のアイテムを保存すると、持ち主の別の代理が読み出しコマンドに渡す', async t => {
   const c = await cliFixture(); t.after(c.close);
   const owner = await c.person('Shared owner');
   const unused = await c.person('Unused delegate');
@@ -222,7 +250,7 @@ test('代理が持ち主の変数を保存すると、持ち主の別の代理�
   for (const identity of [writer, reader]) await c.context.relations.draw(owner.actor,
     { subjectId: identity.principal.id, relation: 'delegate', objectId: owner.actor.id });
   await c.context.relations.draw(owner.actor, { subjectId: unused.actor.id, relation: 'delegate', objectId: owner.actor.id });
-  const kept = await c.run(['keep', 'Shared variable', '--principal', writer.principal.id, '--owner', owner.actor.id, '--stdin'], 'shared-secret-value');
+  const kept = await c.run(['keep', 'Shared item', '--principal', writer.principal.id, '--owner', owner.actor.id, '--stdin'], 'shared-secret-value');
   assert.equal(kept.code, 0, kept.stderr);
   const resource = JSON.parse(kept.stdout);
   const read = await c.run(['read', resource.id, '--principal', reader.principal.id]);
@@ -230,12 +258,12 @@ test('代理が持ち主の変数を保存すると、持ち主の別の代理�
   assert.equal(read.stdout.trim(), 'shared-secret-value');
   const executed = await c.run(['exec', '--principal', reader.principal.id, '--inputs', JSON.stringify([
     { name: 'SHARED_VALUE', source: { id: resource.id } }]), '--', process.execPath, '-e',
-    "if(process.env.SHARED_VALUE!=='shared-secret-value')process.exit(1);process.stdout.write('shared variable opened');"]);
+    "if(process.env.SHARED_VALUE!=='shared-secret-value')process.exit(1);process.stdout.write('shared item opened');"]);
   assert.equal(executed.code, 0, executed.stderr);
-  assert.equal(executed.stdout, 'shared variable opened');
+  assert.equal(executed.stdout, 'shared item opened');
 });
 
-test('発行されたキーでログインした CLI は本人として入り、別の端末が暗号化した変数を読む', async (t) => {
+test('発行されたキーでログインした CLI は本人として入り、別の端末が暗号化したアイテムを読む', async (t) => {
   const c = await cliFixture();
   t.after(c.close);
   const person = await c.person('Person');
@@ -266,8 +294,8 @@ test('発行されたキーでログインした CLI は本人として入り、
   assert.equal(initialized.code, 0, initialized.stderr);
   assert.equal(JSON.parse(initialized.stdout).principal.id, person.actor.id);
   const id = randomUUID();
-  await c.context.custody.put(person.actor, { id, name: 'Browser variable', kind: 'variable', ownerId: person.actor.id,
-    content: await sealItem(encode('sealed elsewhere'), [person.keys], 1, { bytes: 16 }) });
+  await c.context.custody.put(person.actor, { id, name: 'Browser item', kind: 'item', ownerId: person.actor.id,
+    content: await sealItemValue('sealed elsewhere', [person.keys], 1) });
   const read = await c.run(['read', id]);
   assert.equal(read.code, 0, read.stderr);
   assert.equal(read.stdout, 'sealed elsewhere');

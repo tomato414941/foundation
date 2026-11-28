@@ -1,6 +1,6 @@
 import { Button } from './components/ui/button';
 import { SelectItem } from './components/ui/select';
-import { InputField, TextareaField, SelectField } from './form-fields';
+import { CheckboxField, InputField, TextareaField, SelectField } from './form-fields';
 import { Notice } from './components';
 import { useState } from 'react';
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from 'react-router';
@@ -13,7 +13,7 @@ import { AppMaterial } from '../../shared/connections';
 import type { ConnectionState } from '../../shared/connections';
 import { isProtected } from '../../shared/protected';
 import { actionResult, api, ApiFailure, formText, jsonField, session, upload } from './api';
-import { decryptVariable, requireKeys } from './keys';
+import { requireKeys } from './keys';
 import { operationClient, custodyClient } from './custody';
 import { ConnectionFields, connectionNeedsMaterial, ConnectionMethodHelp, ConnectionPreparation, connectionFields, connectionInitialValues } from './connection-form';
 import { ServiceFields } from './connection-fields';
@@ -64,8 +64,8 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
   ]);
   if (resource && (resource.ownerId !== params.owner || resource.kind !== kind))
     throw new Response('Not found', { status: 404 });
-  let content = '',
-    binary = false;
+  // The values of an item as its form shows them: a hidden one that is not text is kept as it is unless replaced.
+  let itemValues: Array<{ name: string; hidden: boolean; text: string; binary: boolean }> = [];
   let appMaterial: ReturnType<typeof AppMaterial.parse> | null = null;
   let pinnedMethod: CatalogConnectionMethod | null = null;
   let connection: ReturnType<typeof connectionInitialValues> | undefined;
@@ -86,13 +86,16 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
       connection = connectionInitialValues(state);
     }
   }
-  if (resource?.kind === 'variable' && !replaced) {
-    const bytes = await decryptVariable(resource.id, sessionData.principal!.id);
-    try {
-      content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      binary = true;
-    }
+  if (resource?.kind === 'item') {
+    const client = await custodyClient(sessionData.principal!.id);
+    const opened = replaced ? [] : await client.values((await client.read(resource.id)).content);
+    itemValues = resource.data.values.map(value => {
+      const held = opened.find(entry => entry.name === value.name);
+      if (!value.hidden) return { name: value.name, hidden: false, text: value.text, binary: false };
+      if (!held?.hidden) return { name: value.name, hidden: true, text: '', binary: false };
+      try { return { name: value.name, hidden: true, text: new TextDecoder('utf-8', { fatal: true }).decode(held.bytes), binary: false }; }
+      catch { return { name: value.name, hidden: true, text: '', binary: true }; }
+    });
   }
   return {
     kind,
@@ -116,8 +119,7 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     pinnedMethod,
     connection,
     appMaterial,
-    content,
-    binary,
+    itemValues,
     replaced,
     serviceId: query.get('service'),
     methodId: query.get('method'),
@@ -162,16 +164,30 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
       return redirect(back + '/' + item.id);
     }
     let body: Record<string, unknown> = { kind, name };
-    if (kind === 'variable' || kind === 'app') {
+    if (kind === 'item') {
       await requireKeys();
       const client = await operationClient();
-      const file = form.get('file');
-      const value = file instanceof File && file.name ? new Uint8Array(await file.arrayBuffer()) : String(form.get('value') ?? '');
-      const result = await client.perform({ name: kind === 'app' ? 'app.save' : 'variable.save', input: {
+      // Each value is entered as text or read from a file. One with neither keeps what it held.
+      const values: Array<{ name: string; hidden: boolean }> = [], material: Array<{ name: string; value: string | Uint8Array }> = [];
+      for (let index = 0; index < Number(formText(form, 'valueCount')); index++) {
+        const valueName = formText(form, 'valueName:' + index), file = form.get('valueFile:' + index), text = form.get('valueText:' + index);
+        values.push({ name: valueName, hidden: form.get('valueHidden:' + index) === 'true' });
+        if (file instanceof File && file.name) material.push({ name: valueName, value: new Uint8Array(await file.arrayBuffer()) });
+        else if (typeof text === 'string') material.push({ name: valueName, value: text });
+      }
+      const result = await client.perform({ name: 'item.save', input: { ownerId: owner, name,
+        ...(existing ? { resourceId: existing.id, version } : {}), values } }, { values: material });
+      if (!('kind' in result) || result.kind !== 'saved') throw new ApiFailure('invalid_input');
+      return redirect(resourcePath(result.resource));
+    }
+    if (kind === 'app') {
+      await requireKeys();
+      const client = await operationClient();
+      const result = await client.perform({ name: 'app.save', input: {
         ownerId: owner, name,
         ...(existing ? { resourceId: existing.id, version } : {}),
-        ...(kind === 'app' ? { methodId: formText(form, 'methodId'), clientId: formText(form, 'clientId') } : {}),
-      } }, { value, clientSecret: formText(form, 'clientSecret') || undefined, fields: connectionFields(form) });
+        methodId: formText(form, 'methodId'), clientId: formText(form, 'clientId'),
+      } }, { clientSecret: formText(form, 'clientSecret') || undefined, fields: connectionFields(form) });
       if (!('kind' in result) || result.kind !== 'saved') throw new ApiFailure('invalid_input');
       return redirect(resourcePath(result.resource));
     } else if (kind === 'service' || kind === 'method')
@@ -240,6 +256,8 @@ export default function ResourceForm() {
   );
   const method = eligibleMethods.find((item) => item.id === methodId) ?? data.pinnedMethod ?? undefined;
   const [fileName, setFileName] = useState('');
+  const [values, setValues] = useState(() => (data.itemValues.length ? data.itemValues
+    : [{ name: 'value', hidden: true, text: '', binary: false }]).map((value, key) => ({ ...value, key })));
   const matchingApps = data.apps.filter(
     (item) => item.kind === 'app' && item.data.methodId === methodId && item.permissions.includes('reveal'),
   );
@@ -308,19 +326,39 @@ export default function ResourceForm() {
           )}
             <>
               {nameField}
-              {data.kind === 'variable' && (
-                <Panel>
-                  {!data.binary && (
-                    <TextareaField
-                      name="value"
-                      label={t('value')}
-                      defaultValue={data.content}
-                      autoComplete="off"
-                      rows={5}
-                      spellCheck={false}
-                    />
-                  )}
-                  <InputField type="file" name="file" label={t('file')} />
+              {data.kind === 'item' && (
+                <Panel title={t('values')}>
+                  <input type="hidden" name="valueCount" value={values.length} />
+                  <p className="text-sm leading-relaxed text-muted-foreground">{t('valueHiddenHelp')}</p>
+                  {values.map((value, index) => (
+                    <fieldset key={value.key} className="grid min-w-0 gap-4 border-t pt-4">
+                      <InputField name={'valueName:' + index} label={t('valueName')} defaultValue={value.name}
+                        readOnly={value.binary} required maxLength={100} autoComplete="off" />
+                      {value.binary
+                        ? <p className="text-sm leading-relaxed text-muted-foreground">{t('valueNotText')}</p>
+                        : <TextareaField name={'valueText:' + index} label={t('value')} defaultValue={value.text}
+                            autoComplete="off" rows={3} spellCheck={false} />}
+                      <InputField type="file" name={'valueFile:' + index} label={t('valueFile')} />
+                      <input type="hidden" name={'valueHidden:' + index} value={String(value.hidden)} />
+                      <CheckboxField label={t('valueHidden')} checked={value.hidden}
+                        onCheckedChange={checked => setValues(values.map(entry => entry.key === value.key
+                          ? { ...entry, hidden: checked === true } : entry))} />
+                      {values.length > 1 && (
+                        <div>
+                          <Button type="button" variant="ghost" onClick={() => setValues(values.filter(entry => entry.key !== value.key))}>
+                            {t('removeValue')}
+                          </Button>
+                        </div>
+                      )}
+                    </fieldset>
+                  ))}
+                  <div className="border-t pt-4">
+                    <Button type="button" variant="outline" disabled={values.length >= 32}
+                      onClick={() => setValues([...values, { name: '', hidden: true, text: '', binary: false,
+                        key: Math.max(...values.map(entry => entry.key)) + 1 }])}>
+                      {t('addValue')}
+                    </Button>
+                  </div>
                 </Panel>
               )}
               {data.kind === 'object' && (

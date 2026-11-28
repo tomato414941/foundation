@@ -19,7 +19,7 @@ test('接続一覧で所有するプリンシパルの接続を検索し、持�
   await f.resources.insert(child.id, 'connection', 'Nipponika Shopify', data, { id: ids[1] });
   await f.resources.insert(nested.id, 'connection', 'Nipponika reports', data, { id: ids[2] });
   await f.resources.insert(other.actor.id, 'connection', 'Other account', data, { id: ids[3] });
-  await f.resources.insert(child.id, 'variable', 'Nipponika variable', { bytes: 0 });
+  await f.resources.insert(child.id, 'item', 'Nipponika item', { values: [{ name: 'value', hidden: true, bytes: 0 }] });
   const headers = { authorization: 'Bearer ' + owner.token },
     url = `/api/principals/${owner.actor.id}/resources?kind=connection`;
   const list = async (query: string) => {

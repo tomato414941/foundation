@@ -15,8 +15,10 @@ import { Resources } from '../server/resources.js';
 import type { Mailer } from '../server/mail.js';
 import { encode, newIdentityKeys, publicPart } from '../shared/encryption.js';
 import type { IdentityKeysValue } from '../shared/encryption.js';
-import { sealItem } from '../shared/custody.js';
-import type { JsonValue } from '../shared/contracts.js';
+import { openValue, sealItem, sealValues } from '../shared/custody.js';
+import type { SealedItemValue } from '../shared/custody.js';
+import type { JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
+import type { JWK } from 'jose';
 import type { ProtectedKindName } from '../shared/protected.js';
 import type { Actor } from '../server/authorization.js';
 import { KeyResets } from '../server/key-resets.js';
@@ -41,6 +43,13 @@ export async function enroll(authentication: Authentication, name: string, keys?
   const identityKeys = keys ?? await newIdentityKeys();
   return { ...await authentication.enroll(name, publicPart(identityKeys.encryption)), keys: identityKeys };
 }
+// What anyone who sees an item with one hidden value reads of it.
+export const itemMetadata = (value: string) => ({ values: [{ name: 'value', hidden: true, bytes: encode(value).byteLength }] });
+// The sealed content of such an item, as a device seals it, and its value opened again.
+export const sealItemValue = (value: string, recipients: Array<{ publicKey: PublicEncryptionKey }>, revision = 1) =>
+  sealValues([{ name: 'value', bytes: encode(value) }], recipients, revision, itemMetadata(value));
+export const openItemValue = (content: SealedItemValue, keys: { privateKey: JWK | CryptoKey; publicKey: PublicEncryptionKey }) =>
+  openValue(content, 'value', keys.privateKey, keys.publicKey);
 export async function fixture(overrides: Record<string, string> = {}) {
   const schema = 'test_' + randomUUID().replaceAll('-', '');
   const admin = new pg.Pool({ connectionString: databaseUrl });
@@ -74,11 +83,13 @@ export async function fixture(overrides: Record<string, string> = {}) {
     const actor = (await authentication.authenticate(enrollment.token))!;
     return { ...enrollment, actor, keys };
   }
-  // Seals a value for whoever may open a new item of the owner's, as a device does, and saves it as that item.
+  // Seals a value for whoever may open a new item of the owner's, as a device does, and saves it: as an item with that
+  // one hidden value, or as the document of a connection or an application.
   async function keep(actor: Actor, ownerId: string, name: string, value: string,
-    kind: ProtectedKindName = 'variable', metadata?: Record<string, JsonValue>) {
-    const bytes = encode(value), id = randomUUID();
-    const content = await sealItem(bytes, await custody.ownerRecipients(ownerId), 1, metadata ?? { bytes: bytes.byteLength });
+    kind: ProtectedKindName = 'item', metadata?: Record<string, JsonValue>) {
+    const bytes = encode(value), id = randomUUID(), recipients = await custody.ownerRecipients(ownerId);
+    const content = kind === 'item' ? await sealItemValue(value, recipients)
+      : await sealItem(bytes, recipients, 1, metadata ?? {});
     return custody.put(actor, { id, name, kind, ownerId, content });
   }
   async function close() {

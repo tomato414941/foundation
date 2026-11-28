@@ -140,7 +140,7 @@ export class Requests {
       try { if (atPointer(operation.input, field.pointer) === undefined) throw new Error(); }
       catch { fail(400, 'invalid_pointer', 'Place each requested field in the operation input.'); }
     }
-    if (definition.keyholder && ['value', 'clientSecret'].some(key => operation.input[key] !== undefined && operation.input[key] !== ''))
+    if (definition.keyholder && operation.input.clientSecret !== undefined && operation.input.clientSecret !== '')
       fail(400, 'encrypted_input_required', 'Supply private material directly with your encryption keys.');
     if (definition.review) operation.input = await definition.review(actor, operation.input);
     if (to) await this.principals.get(to);

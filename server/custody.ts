@@ -2,10 +2,10 @@ import type { Actor, Change } from './authorization.js';
 import { z } from 'zod';
 import type { Queryable } from './database.js';
 import type { Resources, ResourceRow } from './resources.js';
-import { SealedItem, contentLimit } from '../shared/custody.js';
+import { SealedItem, sealedBytes, sealedParts } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
-import { Id } from '../shared/contracts.js';
+import { Id, ItemData } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
 import { AppMetadata, ConnectionMetadata } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
@@ -28,7 +28,7 @@ export interface Recipient { id: string; name: string; publicKey: PublicEncrypti
 const keptLabels = (data: Record<string, JsonValue> | undefined): Record<string, JsonValue> =>
   typeof data?.account === 'string' ? { account: data.account } : {};
 const metadataOf: Record<ProtectedKindName, z.ZodType> = {
-  variable: z.object({ bytes: z.number().int().min(0).max(contentLimit) }).strict(),
+  item: ItemData,
   connection: ConnectionMetadata,
   app: AppMetadata,
 };
@@ -42,11 +42,20 @@ export class Custody {
   metadata(kind: ProtectedKindName, content: SealedItemValue) {
     if (!metadataOf[kind].safeParse(content.metadata).success)
       fail(400, 'invalid_metadata', 'Provide only the public metadata for this protected item.');
+    // An item seals each of its hidden values under its name, and says how large each is. Anything else is one document.
+    if (kind !== 'item' && !('sealed' in content)) fail(400, 'invalid_content', 'Seal this content as one document.');
+    if (kind === 'item') {
+      const hidden = ItemData.parse(content.metadata).values.flatMap(value => value.hidden ? [value] : []);
+      const sealed = 'values' in content ? content.values : null;
+      const size = (name: string) => sealed?.flatMap(entry => entry.name === name ? [sealedBytes(entry.sealed)] : [])[0];
+      if (sealed?.length !== hidden.length || hidden.some(value => size(value.name) !== value.bytes))
+        fail(400, 'invalid_content', 'Seal each hidden value of the item under its name.');
+    }
     return content.metadata;
   }
   // A connection uses its method, and the application it was made with.
   private async references(actor: Actor, kind: ProtectedKindName, id: string, content: SealedItemValue, connection: Queryable) {
-    const values = kind === 'variable' ? [] : [
+    const values = kind === 'item' ? [] : [
       ...(Id.safeParse(content.metadata.methodId).success ? [{ id: String(content.metadata.methodId), kind: 'method', permission: 'use' }] : []),
       ...(content.metadata.appId ? [{ id: String(content.metadata.appId), kind: 'app', permission: 'reveal' }] : []),
     ];
@@ -91,11 +100,10 @@ export class Custody {
   async ownerRecipients(ownerId: string, connection: Queryable = this.resources.db.pool) {
     return this.resources.recipients(ownerId, connection);
   }
-  // Whether content is sealed for exactly these recipients, each by the key it has now.
+  // Whether every sealed part of the content is sealed for exactly these recipients, each by the key it has now.
   async sealedFor(content: SealedItemValue, recipients: Recipient[]) {
-    const expected = (await Promise.all(recipients.map(recipient => thumbprint(recipient.publicKey)))).sort();
-    const given = content.sealed.recipients.map(recipient => recipient.header.kid).sort();
-    return given.join() === expected.join();
+    const expected = (await Promise.all(recipients.map(recipient => thumbprint(recipient.publicKey)))).sort().join();
+    return sealedParts(content).every(part => part.recipients.map(recipient => recipient.header.kid).sort().join() === expected);
   }
   async requireSealedFor(content: SealedItemValue, recipients: Recipient[]) {
     if (!await this.sealedFor(content, recipients))
@@ -112,13 +120,17 @@ export class Custody {
     const items: Array<{ id: string }> = [];
     for (const kind of ProtectedKinds) {
       const ids = await this.resources.authorization.find(principalId, kind, 'reveal');
-      const rows = await this.resources.db.all<{ id: string; owner_id: string; kind: ProtectedKindName; kids: string[] }>(
-        `SELECT r.id,r.owner_id,r.kind,ARRAY(SELECT x->'header'->>'kid' FROM jsonb_array_elements(c.content->'sealed'->'recipients') x) kids
+      // The keys each sealed part is sealed for: of its one document, or of each hidden value.
+      const rows = await this.resources.db.all<{ id: string; owner_id: string; kind: ProtectedKindName; parts: string[][] }>(
+        `SELECT r.id,r.owner_id,r.kind,
+           (SELECT coalesce(jsonb_agg((SELECT jsonb_agg(x->'header'->'kid') FROM jsonb_array_elements(part->'recipients') x)),'[]')
+            FROM jsonb_array_elements(CASE WHEN c.content ? 'sealed' THEN jsonb_build_array(c.content->'sealed')
+              ELSE jsonb_path_query_array(c.content,'$.values[*].sealed') END) part) parts
          FROM resources r JOIN resource_custody c ON c.resource_id=r.id WHERE r.id=ANY($1::uuid[]) ORDER BY r.id`, [ids]);
       for (const row of rows) {
-        if (!row.kids.includes(mine)) continue;
+        if (!row.parts.length || !row.parts.every(kids => kids.includes(mine))) continue;
         const expected = await Promise.all((await this.recipients(row)).map(recipient => thumbprint(recipient.publicKey)));
-        if (expected.some(id => !row.kids.includes(id))) items.push({ id: row.id });
+        if (row.parts.some(kids => expected.some(id => !kids.includes(id)))) items.push({ id: row.id });
       }
     }
     return items.sort((a, b) => a.id.localeCompare(b.id));
@@ -175,7 +187,7 @@ export class Custody {
       await this.requireSealedFor(content, given ?? recipients);
       if (to && current)
         await this.relations.agree(actor, { kind: 'transfer', itemId: id, to }, this.relations.handing(current, to), connection);
-      const data = { ...keptLabels(current?.data), ...content.metadata, ...(input.labels ?? {}) };
+      const data = { ...keptLabels(current?.data), ...content.metadata, ...(input.kind === 'connection' ? input.labels ?? {} : {}) };
       let row: ResourceRow;
       if (current) {
         row = await this.resources.update(current, { name: input.name, data }, connection);

@@ -65,7 +65,9 @@ export class Objects {
     await connection.query('SELECT pg_advisory_xact_lock(736023746)');
     if (amount <= 0) return;
     const total = await this.resources.db.one<{ bytes: string }>(
-      `SELECT coalesce(sum(CASE kind WHEN 'object' THEN (data->>'size')::bigint WHEN 'variable' THEN (data->>'bytes')::bigint ELSE 0 END),0) bytes FROM resources`,
+      `SELECT coalesce(sum(CASE kind WHEN 'object' THEN (data->>'size')::bigint
+         WHEN 'item' THEN (SELECT coalesce(sum((value->>'bytes')::bigint),0) FROM jsonb_array_elements(data->'values') value)
+         ELSE 0 END),0) bytes FROM resources`,
       [],
       connection,
     );

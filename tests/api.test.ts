@@ -2,11 +2,10 @@ import { flowFixture } from './flow-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { fixture } from './support.js';
+import { fixture, sealItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { newEncryptionKey, newIdentityKeys, encode, decode, open, publicPart, seal, thumbprint, unwrap, wrap } from '../shared/encryption.js';
-import { sealItem } from '../shared/custody.js';
 
 test('OAuthの認可応答を開始したプリンシパルへ暗号化して中継し、同じ応答を受け付ける', async t => {
   const f = await flowFixture(); t.after(f.close);
@@ -27,7 +26,7 @@ test('OAuthの認可応答を開始したプリンシパルへ暗号化して中
   assert.equal((await f.app.inject({ url: '/api/oauth/relays/' + started.flow.id, headers: { authorization: 'Bearer ' + f.stranger.token } })).statusCode, 403);
 });
 
-test('HTTP APIで登録し、変数を保存して同じ権限で一覧を取得する', async (t) => {
+test('HTTP APIで登録し、アイテムを保存して同じ権限で一覧を取得する', async (t) => {
   const f = await fixture(),
     context = await createContext(f.config, { db: f.db, mailer: f.mailer }),
     app = await buildApp(context);
@@ -42,17 +41,17 @@ test('HTTP APIで登録し、変数を保存して同じ権限で一覧を取得
   const identity = enrolled.json(), headers = { authorization: 'Bearer ' + identity.token }, id = randomUUID();
   const recipients = await app.inject({ url: '/api/principals/' + identity.principal.id + '/recipients', headers });
   assert.deepEqual(recipients.json().items.map((recipient: { id: string }) => recipient.id), [identity.principal.id]);
-  const content = await sealItem(encode('api-value'), recipients.json().items, 1, { bytes: 9 });
+  const content = await sealItemValue('api-value', recipients.json().items, 1);
   const created = await app.inject({ method: 'PUT', url: '/api/resources/' + id + '/custody',
-    headers, payload: { id, name: 'API variable', kind: 'variable', ownerId: identity.principal.id, content } });
+    headers, payload: { id, name: 'API item', kind: 'item', ownerId: identity.principal.id, content } });
   assert.equal(created.statusCode, 200, created.body);
-  assert.equal(created.json().kind, 'variable');
-  const list = await app.inject({ url: '/api/principals/' + identity.principal.id + '/resources?kind=variable', headers });
+  assert.equal(created.json().kind, 'item');
+  const list = await app.inject({ url: '/api/principals/' + identity.principal.id + '/resources?kind=item', headers });
   assert.equal(list.statusCode, 200, list.body);
   assert.equal(list.json().items[0].id, id);
   const read = await app.inject({ url: '/api/resources/' + id + '/custody', headers });
   assert.equal(read.statusCode, 200, read.body);
-  assert.equal(read.json().content.sealed.ciphertext, content.sealed.ciphertext);
+  assert.deepEqual(read.json().content.values, 'values' in content ? content.values : null);
   const changed = await app.inject({
     method: 'PATCH',
     url: '/api/resources/' + id,

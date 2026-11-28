@@ -43,7 +43,7 @@ export const RoleOf = {
   export: 'exporter',
 } as const satisfies Record<ActionName, string>;
 export const ResourceKind = z.enum([
-  'variable',
+  'item',
   'connection',
   'service',
   'method',
@@ -326,7 +326,8 @@ export const CatalogEntry = ServiceMetadata.extend({
 });
 export type CatalogService = z.infer<typeof CatalogEntry>;
 
-// An input names its item by id. A connection also names which of its outputs to use.
+// An input names its item by id, and which of its values to use when it has several. A connection names which of its
+// outputs to use.
 export const Source = z.object({ id: Id, output: z.string().min(1).max(100).optional() }).strict();
 export type SourceReference = z.infer<typeof Source>;
 export const validInputName = (name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) &&
@@ -351,10 +352,22 @@ const resourceBase = {
   version: z.number().int().positive(),
   permissions: z.array(Action),
 };
-export const VariableResource = z.object({
+// A value of an item, under the name it is asked for by. A shown value is read with the item. A hidden one is sealed for
+// those who may open the item, and the item says only how large it is.
+export const ValueName = z.string().min(1).max(100).regex(/^(?!\s)(?![\s\S]*\s$)[^\u0000-\u001f\u007f]+$/u);
+export const ItemValue = z.discriminatedUnion('hidden', [
+  z.object({ name: ValueName, hidden: z.literal(false), text: z.string().max(2000) }).strict(),
+  z.object({ name: ValueName, hidden: z.literal(true), bytes: z.number().int().nonnegative() }).strict(),
+]);
+export type ItemValueView = z.infer<typeof ItemValue>;
+export const distinctNames = (values: Array<{ name: string }>) => new Set(values.map(value => value.name)).size === values.length;
+export const ItemData = z.object({
+  values: z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.'),
+}).strict();
+export const ItemResource = z.object({
   ...resourceBase,
-  kind: z.literal('variable'),
-  data: z.object({ bytes: z.number().int().nonnegative() }),
+  kind: z.literal('item'),
+  data: ItemData,
 });
 export const ConnectionResource = z.object({
   ...resourceBase,
@@ -400,7 +413,7 @@ export const ObjectResource = z.object({
   data: z.object({ size: z.number().int().nonnegative(), contentType: z.string() }),
 });
 export const Resource = z.discriminatedUnion('kind', [
-  VariableResource,
+  ItemResource,
   ConnectionResource,
   ServiceResource,
   MethodResource,

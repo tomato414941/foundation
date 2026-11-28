@@ -9,7 +9,7 @@ import { OperationKind, OperationView, RequestView } from '../shared/operations.
 import { OperationClient } from '../shared/operation-client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
-import { decode } from '../shared/encryption.js';
+import { decode, encode } from '../shared/encryption.js';
 import { ConnectionMaterial, connectionLabels, connectionMetadata, sealedConnection } from '../shared/connections.js';
 import { DomainError } from '../server/errors.js';
 import type { JsonApi } from '../shared/client.js';
@@ -39,23 +39,38 @@ test('定義した操作を、持ち主はそのまま行い、ほかの人の�
   assert.deepEqual(history.items.map(item => item.id).filter(id => [direct.id, requested.id].includes(id)), [requested.id, direct.id]);
 });
 
-test('鍵で封じる変数の保存を、持ち主の端末はそのまま行い、依頼では承認のあと手元で封じて保存する', async t => {
+test('鍵で封じるアイテムの保存を、持ち主の端末はそのまま行い、依頼では承認のあと手元で封じて保存する', async t => {
   const f = await flowFixture(); t.after(f.close);
   const sender = f.api(f.stranger.token);
-  const ordinary = await f.operations.perform({ name: 'variable.save', input: { ownerId: f.owner.actor.id,
-    name: 'Ordinary' } }, { value: 'ordinary-secret' });
-  if (!('kind' in ordinary) || ordinary.kind !== 'saved') throw new Error('Expected a variable.');
-  assert.equal(decode(await f.client.reveal(ordinary.resource.id)), 'ordinary-secret');
+  const ordinary = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
+    name: 'Ordinary', values: [{ name: 'account', hidden: false }, { name: 'password', hidden: true }] } },
+    { values: [{ name: 'account', value: 'person@example.test' }, { name: 'password', value: 'ordinary-secret' }] });
+  if (!('kind' in ordinary) || ordinary.kind !== 'saved') throw new Error('Expected an item.');
+  assert.deepEqual(ordinary.resource.data, { values: [{ name: 'account', hidden: false, text: 'person@example.test' },
+    { name: 'password', hidden: true, bytes: 15 }] });
+  const kept = (await f.client.read(ordinary.resource.id)).content;
+  assert.equal(decode((await f.client.itemValue(kept, 'password')).bytes), 'ordinary-secret');
+  assert.deepEqual(await f.client.itemValue(kept, 'account'), { hidden: false, bytes: encode('person@example.test') });
+  await assert.rejects(f.client.itemValue(kept), { code: 'value_required' });
+  // Saved again with one value given, it keeps what the other held.
+  const changed = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id, name: 'Ordinary',
+    resourceId: ordinary.resource.id, version: ordinary.resource.version,
+    values: [{ name: 'account', hidden: false }, { name: 'password', hidden: true }] } },
+    { values: [{ name: 'account', value: 'other@example.test' }] });
+  if (!('kind' in changed) || changed.kind !== 'saved') throw new Error('Expected an item.');
+  const again = (await f.client.read(ordinary.resource.id)).content;
+  assert.deepEqual([decode((await f.client.itemValue(again, 'account')).bytes), decode((await f.client.itemValue(again, 'password')).bytes)],
+    ['other@example.test', 'ordinary-secret']);
   assert.equal((await f.operations.get(ordinary.operationId)).state, 'succeeded');
   const asked = await sender.json('/api/requests', { method: 'POST', body: { to: f.owner.actor.id, operation: {
-    name: 'variable.save', input: { ownerId: '$approver', name: 'Requested value', value: '' },
-    inputs: [{ pointer: '/value', label: 'Access token', secret: true }] } } }, RequestView);
+    name: 'item.save', input: { ownerId: '$approver', name: 'Requested value',
+      values: [{ name: 'Access token', hidden: true }] } } } }, RequestView);
   const approved = await f.client.api.json('/api/requests/' + asked.id + '/approve', { method: 'POST', body: {} }, RequestView);
   assert.equal(approved.performed?.state, 'stopped');
   const id = approved.performed!.id;
-  const result = await f.operations.continue(id, { value: 'owner-only-secret' });
+  const result = await f.operations.continue(id, { values: [{ name: 'Access token', value: 'owner-only-secret' }] });
   if (!('kind' in result) || result.kind !== 'saved') throw new Error('Expected a saved value.');
-  assert.equal(decode(await f.client.reveal(result.resource.id)), 'owner-only-secret');
+  assert.equal(await f.openValue(result.resource.id), 'owner-only-secret');
   const completed = await sender.json('/api/requests/' + asked.id, {}, RequestView);
   assert.deepEqual(completed.performed, { id, state: 'succeeded' });
   const row = await f.context.db.one<{ record: string }>('SELECT record FROM operations WHERE id=$1', [id]);
@@ -197,13 +212,13 @@ test('前のサインインを終えても、同じ本人の新しいサイン�
     const custody = new CustodyClient(api, f.config.origin, f.owner.actor.id, f.owner.keys);
     return { session, api, operations: new OperationClient(custody, new ConnectionClient(custody, new RemoteFlowStore(custody))) };
   };
-  const asked = await f.api(f.stranger.token).json('/api/requests', { method: 'POST', body: { to: f.owner.actor.id, operation: { name: 'variable.save', input: { ownerId: f.owner.actor.id, name: 'Continued after sign-in' } } } }, RequestView);
+  const asked = await f.api(f.stranger.token).json('/api/requests', { method: 'POST', body: { to: f.owner.actor.id, operation: { name: 'item.save', input: { ownerId: f.owner.actor.id, name: 'Continued after sign-in', values: [{ name: 'value', hidden: true }] } } } }, RequestView);
   const first = await login();
   const approved = await first.api.json('/api/requests/' + asked.id + '/approve', { method: 'POST', body: {} }, RequestView);
   await f.context.authentication.signout(first.session.actor);
-  const fresh = await login(), completed = await fresh.operations.continue(approved.performed!.id, { value: 'continued-private-value' });
+  const fresh = await login(), completed = await fresh.operations.continue(approved.performed!.id, { values: [{ name: 'value', value: 'continued-private-value' }] });
   if (!('kind' in completed) || completed.kind !== 'saved') throw new Error('Expected a saved value.');
-  assert.equal(decode(await f.client.reveal(completed.resource.id)), 'continued-private-value');
+  assert.equal(await f.openValue(completed.resource.id), 'continued-private-value');
 });
 
 test('サービスでの許可を待つ接続をやめると、操作は取りやめとして残る', async t => {

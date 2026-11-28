@@ -1,7 +1,7 @@
 import type { ResourceKindName, ResourceView } from '../../shared/contracts';
 export const sections = {
   services: 'connection',
-  variables: 'variable',
+  items: 'item',
   storage: 'object',
   definitions: 'service',
   methods: 'method',

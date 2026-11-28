@@ -9,8 +9,9 @@ import type { ConnectionOutputs } from './connection-provider.js';
 export function utf8(value: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: true }).decode(value);
 }
-// A resolved source says whether its connection method delivers it as a file when the input names no format.
-export interface ResolvedSource { value: Uint8Array; file?: boolean }
+// A resolved source says whether its connection method delivers it as a file when the input names no format, and
+// whether it is a shown value, which is not masked where the command prints it.
+export interface ResolvedSource { value: Uint8Array; file?: boolean; shown?: boolean }
 export async function processInputs(
   inputs: InjectionInput[], resolve: (source: SourceReference) => Promise<ResolvedSource>,
 ) {
@@ -29,7 +30,7 @@ export async function processInputs(
       if (text.includes('\0')) throw new Error('Use a file to pass binary content.');
       environment[input.name] = text;
     }
-    sensitive.push(Buffer.from(value).toString('utf8'), Buffer.from(value).toString('base64'),
+    if (!resolved.shown) sensitive.push(Buffer.from(value).toString('utf8'), Buffer.from(value).toString('base64'),
       Buffer.from(value).toString('base64url'));
   }
   return { environment, files, sensitive };
@@ -41,7 +42,10 @@ export async function openInputs(custody: CustodyClient, connections: Connection
   const outputs = new Map<string, Promise<ConnectionOutputs>>();
   return processInputs(inputs, async source => {
     const found = sources.get(source.id)!;
-    if (found.kind === 'variable') return { value: await custody.open(found.content) };
+    if (found.kind === 'item') {
+      const value = await custody.itemValue(found.content, source.output);
+      return { value: value.bytes, shown: !value.hidden };
+    }
     if (!outputs.has(source.id)) outputs.set(source.id, connections.outputs(source.id, sources, new AbortController().signal));
     const { values, files } = await outputs.get(source.id)!;
     if (!source.output || !Object.hasOwn(values, source.output)) throw new Error('Choose an available connection output.');

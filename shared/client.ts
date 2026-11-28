@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import type { JWK } from 'jose';
 import { RequestView } from './operations.js';
-import { CatalogMethod, Id, Recipient, Resource, listOf } from './contracts.js';
+import { CatalogMethod, Id, ItemData, Recipient, Resource, listOf } from './contracts.js';
 import type { JsonValue, PublicEncryptionKey, ResourceView } from './contracts.js';
 import { catalogDefinition } from './connection-methods.js';
 import { openConnection } from './connections.js';
 import type { ConnectionLabels } from './connections.js';
-import { openItem, sealItem, sealedFor } from './custody.js';
+import { openItem, openValue, resealItem, sealItem, sealValues, sealedFor } from './custody.js';
 import type { SealedItemValue } from './custody.js';
 import { KeySharingItem, ProtectedRead, Reprotection } from './protocol.js';
 import type { ProtectedWrite } from './protocol.js';
+import { encode } from './encryption.js';
 import { isProtected } from './protected.js';
 import type { ProtectedKindName } from './protected.js';
 
@@ -24,6 +25,8 @@ export interface DeviceKeys { publicKey: PublicEncryptionKey; privateKey: JWK | 
 // Where a value is saved: an item there is, or a new one of the owner's.
 export interface ItemTarget { id: string; ownerId: string; kind: ProtectedKindName }
 type Saved = { kind: ProtectedKindName; content: SealedItemValue; version: number };
+// A value to save in an item: text anyone who sees the item reads, or content sealed for those who may open it.
+export type ItemValueInput = { name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: Uint8Array };
 const errorIs = (error: unknown, ...codes: Array<string | number>) => !!error && typeof error === 'object' &&
   (('code' in error && codes.includes(String(error.code))) || ('status' in error && codes.includes(Number(error.status))));
 // Items without sealed content use the same transfer operation without opening this device's private key.
@@ -56,6 +59,25 @@ export class CustodyClient {
   async reveal(id: string) {
     return this.open((await this.read(id)).content);
   }
+  // One hidden value of an item, opened on its own.
+  value(content: SealedItemValue, name: string) {
+    return openValue(content, name, this.keys.privateKey, this.keys.publicKey);
+  }
+  // The values of an item as they are saved again: shown ones as they are read, hidden ones opened.
+  async values(content: SealedItemValue): Promise<ItemValueInput[]> {
+    const values: ItemValueInput[] = [];
+    for (const value of ItemData.parse(content.metadata).values)
+      values.push(value.hidden ? { name: value.name, hidden: true, bytes: await this.value(content, value.name) } : value);
+    return values;
+  }
+  // The value of an item a command or a person asks for, as bytes: the one named, or the only one it has.
+  async itemValue(content: SealedItemValue, name?: string) {
+    const { values } = ItemData.parse(content.metadata);
+    const value = name === undefined ? (values.length === 1 ? values[0] : undefined) : values.find(entry => entry.name === name);
+    if (!value) throw new ClientFailure('value_required', 'Choose one of the values of this item: ' +
+      values.map(entry => entry.name).join(', ') + '.');
+    return value.hidden ? { hidden: true, bytes: await this.value(content, value.name) } : { hidden: false, bytes: encode(value.text) };
+  }
   // A connection as its holder reads it to change it: what is sealed of it, with its method as the method now is.
   async connection(id: string) {
     const { content } = await this.read(id), bytes = await this.open(content);
@@ -67,6 +89,10 @@ export class CustodyClient {
     return (await this.api.json(existing ? '/api/resources/' + Id.parse(target.id) + '/recipients'
       : '/api/principals/' + Id.parse(target.ownerId) + '/recipients', {}, listOf(Recipient))).items;
   }
+  // The same content as its next revision, sealed for these recipients.
+  reseal(content: SealedItemValue, recipients: Array<{ publicKey: PublicEncryptionKey }>) {
+    return resealItem(content, this.keys, recipients, content.revision + 1);
+  }
   // Seals a value of an item there is for everyone who may open it now.
   async seal(id: string, bytes: Uint8Array, revision: number, metadata: Record<string, JsonValue>) {
     const recipients = (await this.api.json('/api/resources/' + Id.parse(id) + '/recipients', {}, listOf(Recipient))).items;
@@ -77,9 +103,24 @@ export class CustodyClient {
     labels?: z.infer<typeof ConnectionLabels>; previous?: Saved;
     commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
     const { previous } = options;
-    const metadata = options.metadata ?? (target.kind === 'variable' ? { bytes: bytes.byteLength } : {});
+    return this.write(target, name, recipients => sealItem(bytes, recipients, (previous?.content.revision ?? 0) + 1,
+      options.metadata ?? {}), options);
+  }
+  // Saves an item with these values: its hidden ones are sealed one by one, its shown ones are kept as they are read.
+  async saveItem(target: ItemTarget, name: string, values: ItemValueInput[], options: { previous?: Saved;
+    commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
+    const metadata = ItemData.parse({ values: values.map(value => value.hidden
+      ? { name: value.name, hidden: true, bytes: value.bytes.byteLength } : value) });
+    const hidden = values.flatMap(value => value.hidden ? [{ name: value.name, bytes: value.bytes }] : []);
+    return this.write(target, name, recipients => sealValues(hidden, recipients, (options.previous?.content.revision ?? 0) + 1,
+      metadata), options);
+  }
+  private async write(target: ItemTarget, name: string, sealed: (recipients: z.infer<typeof Recipient>[]) => Promise<SealedItemValue>,
+    options: { labels?: z.infer<typeof ConnectionLabels>; previous?: Saved;
+      commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> }) {
+    const { previous } = options;
     for (let attempt = 1; ; attempt++) {
-      const content = await sealItem(bytes, await this.recipients(target, !!previous), (previous?.content.revision ?? 0) + 1, metadata);
+      const content = await sealed(await this.recipients(target, !!previous));
       const write = { id: target.id, name, kind: target.kind, ownerId: target.ownerId, content,
         ...(options.labels ? { labels: options.labels } : {}), ...(previous ? { version: previous.version } : {}) };
       try {
@@ -99,10 +140,9 @@ export class CustodyClient {
     const previous = await this.read(resource.id);
     if (previous.version !== resource.version)
       throw new ClientFailure('changed', 'This item changed. Reload it before transferring it.');
-    const bytes = await this.open(previous.content);
     for (let attempt = 1; ; attempt++) {
       const recipients = (await this.api.json(path + '-recipients?to=' + encodeURIComponent(to), {}, listOf(Recipient))).items;
-      const content = await sealItem(bytes, recipients, previous.content.revision + 1, previous.content.metadata);
+      const content = await this.reseal(previous.content, recipients);
       try {
         return await this.api.json(path, { method: 'POST', body: { to, content, version: previous.version } },
           z.union([Resource, RequestView]));
@@ -120,8 +160,7 @@ export class CustodyClient {
       const current = await this.read(item.id);
       if (current.version !== item.version)
         throw new ClientFailure('changed', 'This item changed. Reload it before changing who opens it.');
-      updates[item.id] = { version: item.version, content: await sealItem(await this.open(current.content), item.recipients,
-        current.content.revision + 1, current.content.metadata) };
+      updates[item.id] = { version: item.version, content: await this.reseal(current.content, item.recipients) };
     }
     return updates;
   }
@@ -134,8 +173,8 @@ export class CustodyClient {
     const previous = await this.read(id);
     const resource = await this.api.json('/api/resources/' + Id.parse(id), {}, Resource);
     if (!isProtected(resource.kind)) throw new ClientFailure('wrong_kind', 'Only sealed items are sealed again.');
-    return this.save({ id, ownerId: resource.ownerId, kind: resource.kind }, resource.name, await this.open(previous.content),
-      { metadata: previous.content.metadata, previous });
+    return this.write({ id, ownerId: resource.ownerId, kind: resource.kind }, resource.name,
+      recipients => this.reseal(previous.content, recipients), { previous });
   }
   // Seals each listed item again on its own: one that cannot change now is left, with the reason, for another time.
   async reprotectPending(onProgress?: (progress: { completed: number; total: number }) => void) {

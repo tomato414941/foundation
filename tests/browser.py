@@ -154,8 +154,8 @@ class BrowserTests(unittest.TestCase):
     def passkey_asked(self, page):
         return page.expect_response(lambda response: response.url.endswith("/auth/passkeys/verify"))
 
-    def variable(self, page, principal, name="Test variable", value="browser-value"):
-        page.goto(f"{ORIGIN}/p/{principal['id']}/variables/new")
+    def item(self, page, principal, name="Test item", value="browser-value"):
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new")
         page.get_by_role("textbox", name="名前", exact=True).fill(name)
         page.get_by_role("textbox", name="値", exact=True).fill(value)
         page.get_by_role("button", name="作成", exact=True).click()
@@ -209,9 +209,9 @@ class BrowserTests(unittest.TestCase):
         page.goto(ORIGIN + "/oauth/callback?" + urlencode({"state": state, "code": "initial-google-code"}))
         return self.saved_connection(page, "Mail account"), exchanges
 
-    def test_AIが出した依頼のリンクで承認するとAIを委任先にして持ち主の変数を開かせる(self):
+    def test_AIが出した依頼のリンクで承認するとAIを委任先にして持ち主のアイテムを開かせる(self):
         owner, principal = self.passkey_account("Linked owner")
-        variable_id = self.variable(owner, principal, "Linked variable", "linked-variable-value").rstrip("/").rsplit("/", 1)[1]
+        item_id = self.item(owner, principal, "Linked item", "linked-item-value").rstrip("/").rsplit("/", 1)[1]
         with tempfile.TemporaryDirectory() as directory:
             environment = {key: value for key, value in os.environ.items() if not key.startswith("FOUNDATION_")}
             environment["XDG_CONFIG_HOME"] = directory
@@ -224,11 +224,11 @@ class BrowserTests(unittest.TestCase):
             owner.goto(url)
             expect(owner.get_by_text("Linked AIに、Linked ownerが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
             expect(owner.get_by_role("listitem").filter(has_text="リソースの作成・閲覧・変更・削除・使用")).to_be_visible()
-            expect(owner.get_by_role("listitem").filter(has_text="接続情報や変数などの機密情報の閲覧")).to_be_visible()
+            expect(owner.get_by_role("listitem").filter(has_text="接続情報やアイテムの隠した値などの機密情報の閲覧")).to_be_visible()
             expect(owner.get_by_text("プリンシパルの管理や共有権限の変更は含まれません。", exact=True)).to_be_visible()
             self.select(owner, "言語", "English")
             expect(owner.get_by_text("Allow Linked AI to operate resources owned by Linked owner.", exact=True)).to_be_visible()
-            expect(owner.get_by_role("listitem").filter(has_text="Read private content, including connection credentials and variables")).to_be_visible()
+            expect(owner.get_by_role("listitem").filter(has_text="Read private content, including connection credentials and the hidden values of items")).to_be_visible()
             self.select(owner, "Language", "日本語")
             owner.set_viewport_size({"width": 390, "height": 844})
             self.assertLessEqual(owner.evaluate("document.documentElement.scrollWidth"), 390)
@@ -238,12 +238,12 @@ class BrowserTests(unittest.TestCase):
             expect(owner.get_by_role("status")).to_have_text("完了")
             expect(owner.get_by_text("1件の項目を暗号化し直しました。許可された相手が開けます。追加の操作は不要です。", exact=True)).to_be_visible()
             owner.screenshot(path=str(ARTIFACTS / "agent-approval-sealed-ja.png"), full_page=True)
-            self.assertEqual(cli("read", variable_id), "linked-variable-value")
+            self.assertEqual(cli("read", item_id), "linked-item-value")
 
     def test_委任の承認後に項目の暗号化の進捗を確認して完了する(self):
         owner, principal = self.passkey_account("Progress owner")
         delegate, recipient = self.passkey_account("Progress delegate")
-        paths = [self.variable(owner, principal, "Progress variable " + str(index), "progress value " + str(index)) for index in range(3)]
+        paths = [self.item(owner, principal, "Progress item " + str(index), "progress value " + str(index)) for index in range(3)]
         ids = sorted(path.rsplit("/", 1)[1] for path in paths)
         response = delegate.request.post(ORIGIN + "/api/requests", data={"to": principal["id"], "operation": {"name": "relation.draw", "input": {"subjectId": "$requester", "relation": "delegate", "objectId": "$approver"}}}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
@@ -281,12 +281,12 @@ class BrowserTests(unittest.TestCase):
         owner.screenshot(path=str(ARTIFACTS / "delegate-resealing-complete-mobile-ja.png"), full_page=True)
         delegate.goto(paths[0])
         delegate.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(delegate.get_by_role("textbox", name="値", exact=True)).to_have_value("progress value 0")
+        expect(delegate.get_by_role("textbox", name="value", exact=True)).to_have_value("progress value 0")
 
     def test_委任の承認後に暗号化できなかった項目の理由を確認して残りを再試行する(self):
         owner, principal = self.passkey_account("Retry owner")
         delegate, recipient = self.passkey_account("Retry delegate")
-        paths = [self.variable(owner, principal, "Retry variable " + str(index), "retry value " + str(index)) for index in range(2)]
+        paths = [self.item(owner, principal, "Retry item " + str(index), "retry value " + str(index)) for index in range(2)]
         blocked = paths[0].rsplit("/", 1)[1]
         response = delegate.request.post(ORIGIN + "/api/requests", data={"to": principal["id"], "operation": {"name": "relation.draw", "input": {"subjectId": "$requester", "relation": "delegate", "objectId": "$approver"}}}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
@@ -302,13 +302,13 @@ class BrowserTests(unittest.TestCase):
         notice = owner.get_by_role("region", name="項目の暗号化", exact=True)
         expect(notice.get_by_text("1件の項目を暗号化し直しました。", exact=True)).to_be_visible()
         expect(notice.get_by_text("1件は、開ける相手の変更をまだ反映できていません。下の理由に沿って対処し、残りを再試行してください。", exact=True)).to_be_visible()
-        expect(notice.get_by_role("listitem")).to_have_text("Retry variable 0：トークンを更新中です。更新が終わってから再試行してください。")
+        expect(notice.get_by_role("listitem")).to_have_text("Retry item 0：トークンを更新中です。更新が終わってから再試行してください。")
         expect(notice.get_by_text("承認し直す必要はありません。", exact=True)).to_be_visible()
         expect(owner.get_by_role("status")).to_have_text("完了")
         owner.screenshot(path=str(ARTIFACTS / "delegate-resealing-partial-ja.png"), full_page=True)
         delegate.goto(paths[1])
         delegate.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(delegate.get_by_role("textbox", name="値", exact=True)).to_have_value("retry value 1")
+        expect(delegate.get_by_role("textbox", name="value", exact=True)).to_have_value("retry value 1")
         pending = owner.request.get(ORIGIN + "/api/principals/" + principal["id"] + "/reprotection").json()["items"]
         self.assertEqual(pending, [{"id": blocked}])
         owner.unroute(pattern, busy)
@@ -317,12 +317,12 @@ class BrowserTests(unittest.TestCase):
         owner.screenshot(path=str(ARTIFACTS / "delegate-resealing-retried-ja.png"), full_page=True)
         delegate.goto(paths[0])
         delegate.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(delegate.get_by_role("textbox", name="値", exact=True)).to_have_value("retry value 0")
+        expect(delegate.get_by_role("textbox", name="value", exact=True)).to_have_value("retry value 0")
 
     def test_委任を承認した後に項目の確認が失敗しても承認を保ったまま再試行する(self):
         owner, principal = self.passkey_account("Check owner")
         delegate, recipient = self.passkey_account("Check delegate")
-        self.variable(owner, principal, "Check variable", "check value")
+        self.item(owner, principal, "Check item", "check value")
         response = delegate.request.post(ORIGIN + "/api/requests", data={"to": principal["id"], "operation": {"name": "relation.draw", "input": {"subjectId": "$requester", "relation": "delegate", "objectId": "$approver"}}}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
         owner.goto(response.json()["url"])
@@ -342,8 +342,8 @@ class BrowserTests(unittest.TestCase):
         pending = owner.request.get(ORIGIN + "/api/principals/" + principal["id"] + "/reprotection").json()["items"]
         self.assertEqual(pending, [])
 
-    def test_代理が画面で保存した持ち主の変数を持ち主の別の代理が開く(self):
-        owner, principal = self.passkey_account("Variable owner")
+    def test_代理が画面で保存した持ち主のアイテムを持ち主の別の代理が開く(self):
+        owner, principal = self.passkey_account("Item owner")
         writer, saving = self.passkey_account("Saving delegate")
         peer, reading = self.passkey_account("Reading delegate")
         for recipient in [saving, reading]:
@@ -351,15 +351,15 @@ class BrowserTests(unittest.TestCase):
                 "subjectId": recipient["id"], "relation": "delegate", "objectId": principal["id"]
             }, headers={"origin": ORIGIN})
             self.assertTrue(response.ok, response.text())
-        writer.goto(f"{ORIGIN}/p/{principal['id']}/variables/new")
-        writer.get_by_role("textbox", name="名前", exact=True).fill("Peer variable")
+        writer.goto(f"{ORIGIN}/p/{principal['id']}/items/new")
+        writer.get_by_role("textbox", name="名前", exact=True).fill("Peer item")
         writer.get_by_role("textbox", name="値", exact=True).fill("peer value")
         writer.get_by_role("button", name="作成", exact=True).click()
-        expect(writer.get_by_role("heading", name="Peer variable", exact=True)).to_be_visible()
-        writer.screenshot(path=str(ARTIFACTS / "delegate-variable-saved-ja.png"), full_page=True)
+        expect(writer.get_by_role("heading", name="Peer item", exact=True)).to_be_visible()
+        writer.screenshot(path=str(ARTIFACTS / "delegate-item-saved-ja.png"), full_page=True)
         peer.goto(writer.url)
         peer.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(peer.get_by_role("textbox", name="値", exact=True)).to_have_value("peer value")
+        expect(peer.get_by_role("textbox", name="value", exact=True)).to_have_value("peer value")
 
     def test_委任の依頼の作成元と承認するプリンシパルを確認する(self):
         sender, _ = self.passkey_account("Delegation requester")
@@ -395,7 +395,7 @@ class BrowserTests(unittest.TestCase):
         asked = response.json()
         owner.goto(asked["url"])
         expect(owner.get_by_text("Delegate workerに、Delegation workspaceが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
-        expect(owner.get_by_role("listitem").filter(has_text="接続情報や変数などの機密情報の閲覧")).to_be_visible()
+        expect(owner.get_by_role("listitem").filter(has_text="接続情報やアイテムの隠した値などの機密情報の閲覧")).to_be_visible()
         owner.screenshot(path=str(ARTIFACTS / "delegate-approval-other-principals-ja.png"), full_page=True)
         owner.get_by_role("button", name="承認", exact=True).click()
         expect(owner.get_by_role("status")).to_have_text("完了")
@@ -406,8 +406,8 @@ class BrowserTests(unittest.TestCase):
         sender, _ = self.passkey_account("Waiting requester")
         owner, principal = self.passkey_account("Chancellor Rigel")
         response = sender.request.post(ORIGIN + "/api/requests", data={"to": principal["id"], "operation": {
-            "name": "variable.save", "input": {"ownerId": "$approver", "name": "Awaited value", "value": ""},
-            "inputs": [{"pointer": "/value", "label": "Value", "secret": True}]}}, headers={"origin": ORIGIN})
+            "name": "item.save", "input": {"ownerId": "$approver", "name": "Awaited value",
+                "values": [{"name": "Value", "hidden": True}]}}}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
         asked = response.json()
         approved = owner.request.post(ORIGIN + "/api/requests/" + asked["id"] + "/approve", data={}, headers={"origin": ORIGIN})
@@ -415,22 +415,22 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(approved.json()["performed"]["state"], "stopped")
         sender.goto(asked["url"])
         expect(sender.get_by_role("status")).to_have_text("Chancellor Rigelが操作を続けるのを待っています。")
-        expect(sender.get_by_role("link", name="変数を保存する", exact=True)).to_be_visible()
+        expect(sender.get_by_role("link", name="アイテムを保存する", exact=True)).to_be_visible()
         sender.screenshot(path=str(ARTIFACTS / "request-waiting-ja.png"), full_page=True)
 
-    def test_パスキーで登録して変数を編集し再ログイン後に復号する(self):
+    def test_パスキーで登録してアイテムを編集し再ログイン後に復号する(self):
         page, principal = self.passkey_account()
-        path = self.variable(page, principal)
+        path = self.item(page, principal)
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("browser-value")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("browser-value")
         page.get_by_role("link", name="編集", exact=True).click()
-        page.get_by_role("textbox", name="名前", exact=True).fill("Updated variable")
+        page.get_by_role("textbox", name="名前", exact=True).fill("Updated item")
         page.get_by_role("textbox", name="値", exact=True).fill("updated-value")
         page.get_by_role("button", name="保存", exact=True).click()
-        expect(page.get_by_role("heading", name="Updated variable", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Updated item", exact=True)).to_be_visible()
         page.reload()
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("updated-value")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("updated-value")
         with page.expect_download() as download:
             page.get_by_role("button", name="ダウンロード", exact=True).click()
         self.assertEqual(Path(download.value.path()).read_text(), "updated-value")
@@ -440,21 +440,21 @@ class BrowserTests(unittest.TestCase):
         page.wait_for_url("**/p/**")
         page.goto(path)
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("updated-value")
-        page.screenshot(path=str(ARTIFACTS / "variable-desktop-ja.png"), full_page=True, caret="initial")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("updated-value")
+        page.screenshot(path=str(ARTIFACTS / "item-desktop-ja.png"), full_page=True, caret="initial")
 
-    def test_秘密鍵のない端末では最初にパスキーで開いてから変数を作成して表示する(self):
+    def test_秘密鍵のない端末では最初にパスキーで開いてからアイテムを作成して表示する(self):
         page, principal = self.passkey_account("Prompted account")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/variables/new")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new")
         self.forget_keys(page)
         page.wait_for_url("**/keys?**")
         page.screenshot(path=str(ARTIFACTS / "keys-desktop-ja.png"), full_page=True)
         print("Rendered key gate: " + page.locator("main").inner_text(), flush=True)
         self.open_at_gate(page)
-        page.wait_for_url("**/variables/new")
-        self.variable(page, principal, "Prompted variable", "prompted-value")
+        page.wait_for_url("**/items/new")
+        self.item(page, principal, "Prompted item", "prompted-value")
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("prompted-value")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("prompted-value")
 
     def test_秘密鍵を取り出せないパスキーでは最初の画面で理由を表示する(self):
         page, principal = self.passkey_account("Passkey without PRF", prf=False)
@@ -466,21 +466,21 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_text("このパスキーかブラウザでは、秘密鍵を取り出せません。", exact=True)).to_be_visible()
         page.screenshot(path=str(ARTIFACTS / "keys-create-desktop-ja.png"), full_page=True)
 
-    def test_秘密鍵をなくしても申請から7日たつと作り直して変数の値を入れ直す(self):
+    def test_秘密鍵をなくしても申請から7日たつと作り直してアイテムの値を入れ直す(self):
         page, principal = self.passkey_account("Reset account")
-        path = self.variable(page, principal, "Reset variable", "lost-value")
+        path = self.item(page, principal, "Reset item", "lost-value")
         self.reset_keys(page, principal, "keys-reset-desktop-ja.png")
         page.wait_for_url(path)
         page.get_by_role("button", name="内容を表示", exact=True).click()
         expect(page.get_by_text("この項目はまだ、あなたが開けるように暗号化されていません。開ける人に暗号化してもらうか、値を入れ直すか、つなぎ直してください。", exact=True)).to_be_visible()
         page.get_by_role("link", name="編集", exact=True).click()
-        expect(page.get_by_text("この値はまだ、あなたが開けるように暗号化されていないため、表示できません。新しい値を入力してください。", exact=True)).to_be_visible()
-        page.screenshot(path=str(ARTIFACTS / "variable-replaced-desktop-ja.png"), full_page=True)
+        expect(page.get_by_text("隠した値はまだ、あなたが開けるように暗号化されていないため、表示できません。隠した値を入力し直してください。", exact=True)).to_be_visible()
+        page.screenshot(path=str(ARTIFACTS / "item-replaced-desktop-ja.png"), full_page=True)
         page.get_by_role("textbox", name="値", exact=True).fill("entered-again")
         page.get_by_role("button", name="保存", exact=True).click()
-        expect(page.get_by_role("heading", name="Reset variable", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Reset item", exact=True)).to_be_visible()
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("entered-again")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("entered-again")
         items = page.request.get(f"{ORIGIN}/api/principals/{principal['id']}/credentials").json()["items"]
         self.assertEqual(sorted((item["kind"], item["canOpen"]) for item in items), [("passkey", False), ("passkey", True)])
 
@@ -499,7 +499,7 @@ class BrowserTests(unittest.TestCase):
     def test_委任先を画面の外で加えたときは関係の画面に残りを示し暗号化すると委任先が開ける(self):
         owner, principal = self.passkey_account("Sealing owner")
         friend, recipient = self.passkey_account("Later delegate")
-        path = self.variable(owner, principal, "Later variable", "later value")
+        path = self.item(owner, principal, "Later item", "later value")
         response = owner.request.post(ORIGIN + "/api/relations", data={
             "subjectId": recipient["id"], "relation": "delegate", "objectId": principal["id"]
         }, headers={"origin": ORIGIN})
@@ -513,11 +513,11 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(pending, [])
         friend.goto(path)
         friend.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(friend.get_by_role("textbox", name="値", exact=True)).to_have_value("later value")
+        expect(friend.get_by_role("textbox", name="value", exact=True)).to_have_value("later value")
 
-    def test_メールで入った端末に別の端末から秘密鍵を渡して変数を表示する(self):
+    def test_メールで入った端末に別の端末から秘密鍵を渡してアイテムを表示する(self):
         owner, principal = self.passkey_account("Receiving account")
-        path = self.variable(owner, principal, "Received variable", "received-value")
+        path = self.item(owner, principal, "Received item", "received-value")
         address = "receive-" + uuid.uuid4().hex[:8] + "@example.com"
         owner.goto(f"{ORIGIN}/p/{principal['id']}/settings/credentials/new?kind=email")
         owner.get_by_role("textbox", name="メールアドレス", exact=True).fill(address)
@@ -538,44 +538,44 @@ class BrowserTests(unittest.TestCase):
         self.receive_keys(owner, other)
         other.goto(path)
         other.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(other.get_by_role("textbox", name="値", exact=True)).to_have_value("received-value")
+        expect(other.get_by_role("textbox", name="value", exact=True)).to_have_value("received-value")
         items = owner.request.get(f"{ORIGIN}/api/principals/{principal['id']}/credentials").json()["items"]
         self.assertEqual(sorted(item["kind"] for item in items), ["email", "passkey"])
 
-    def test_相手の鍵で共有した変数を開き共有解除を反映する(self):
-        owner, principal = self.passkey_account("Variable owner")
-        reader, recipient = self.passkey_account("Variable reader")
-        path = self.variable(owner, principal, "Shared variable")
+    def test_相手の鍵で共有したアイテムを開き共有解除を反映する(self):
+        owner, principal = self.passkey_account("Item owner")
+        reader, recipient = self.passkey_account("Item reader")
+        path = self.item(owner, principal, "Shared item")
         owner.get_by_role("link", name="共有", exact=True).click()
         owner.get_by_role("textbox", name="共有相手のプリンシパルID").fill(recipient["id"])
         owner.get_by_role("checkbox", name="内容を開く", exact=True).check()
         owner.get_by_role("button", name="権限を保存", exact=True).click()
-        expect(owner.get_by_text("Variable reader", exact=True)).to_be_visible()
+        expect(owner.get_by_text("Item reader", exact=True)).to_be_visible()
         reader.goto(ORIGIN + "/shared")
-        reader.get_by_role("link", name="Shared variable", exact=True).click()
+        reader.get_by_role("link", name="Shared item", exact=True).click()
         reader.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(reader.get_by_role("textbox", name="値", exact=True)).to_have_value("browser-value")
-        owner.get_by_role("listitem").filter(has_text="Variable reader").get_by_role("button", name="権限を解除", exact=True).click()
-        expect(owner.get_by_text("Variable reader", exact=True)).to_be_hidden()
+        expect(reader.get_by_role("textbox", name="value", exact=True)).to_have_value("browser-value")
+        owner.get_by_role("listitem").filter(has_text="Item reader").get_by_role("button", name="権限を解除", exact=True).click()
+        expect(owner.get_by_text("Item reader", exact=True)).to_be_hidden()
         resource_id = path.rsplit("/", 1)[1]
         self.assertEqual(reader.request.get(f"{ORIGIN}/api/resources/{resource_id}/custody").status, 403)
 
-    def test_追加したパスキーでログインして保存済みの変数を復号する(self):
+    def test_追加したパスキーでログインして保存済みのアイテムを復号する(self):
         page, principal = self.passkey_account("Existing account")
         cdp, authenticator_id = self.authenticators[page]
         original_credential = cdp.send("WebAuthn.getCredentials", {"authenticatorId": authenticator_id})["credentials"][0]["credentialId"]
-        path = self.variable(page, principal, "Existing variable", "Saved variable value")
+        path = self.item(page, principal, "Existing item", "Saved item value")
         page.get_by_role("button", name="サインアウト", exact=True).click()
         page.wait_for_url("**/signin")
         page.get_by_role("button", name="パスキーでサインイン", exact=True).click()
         page.wait_for_url("**/p/**")
         page.goto(path)
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("Saved variable value")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("Saved item value")
         page.get_by_role("link", name="編集", exact=True).click()
-        page.get_by_role("textbox", name="値", exact=True).fill("Edited existing variable")
+        page.get_by_role("textbox", name="値", exact=True).fill("Edited existing item")
         page.get_by_role("button", name="保存", exact=True).click()
-        expect(page.get_by_role("heading", name="Existing variable", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Existing item", exact=True)).to_be_visible()
         page.goto(ORIGIN + "/account")
         expect(page.get_by_role("listitem").filter(has_text="パスキー")).to_contain_text("秘密鍵を取り出せる")
         page.screenshot(path=str(ARTIFACTS / "account-desktop-ja.png"), full_page=True)
@@ -605,14 +605,14 @@ class BrowserTests(unittest.TestCase):
         page.wait_for_url("**/p/**")
         page.goto(path)
         page.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(page.get_by_role("textbox", name="値", exact=True)).to_have_value("Edited existing variable")
+        expect(page.get_by_role("textbox", name="value", exact=True)).to_have_value("Edited existing item")
         page.screenshot(path=str(ARTIFACTS / "additional-passkey-ja.png"), full_page=True)
 
-    def test_ブラウザで発行したキーでCLIにログインしブラウザが封じた変数を読む(self):
+    def test_ブラウザで発行したキーでCLIにログインしブラウザが封じたアイテムを読む(self):
         import tempfile
         page, principal = self.passkey_account("Key issuer")
-        path = self.variable(page, principal, "Issuer variable", "Issued through the browser")
-        variable_id = path.rstrip("/").split("/")[-1]
+        path = self.item(page, principal, "Issuer item", "Issued through the browser")
+        item_id = path.rstrip("/").split("/")[-1]
         page.goto(f"{ORIGIN}/p/{principal['id']}/settings/credentials/new")
         self.select(page, "種類", "APIキー")
         page.get_by_role("textbox", name="名前", exact=True).fill("Laptop key")
@@ -635,7 +635,7 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
             self.assertEqual(json.loads(initialized.stdout)["principal"]["id"], principal["id"])
             read = subprocess.run(
-                ["node", "cli/dist/cli.mjs", "read", variable_id],
+                ["node", "cli/dist/cli.mjs", "read", item_id],
                 capture_output=True, text=True, env=environment,
             )
             self.assertEqual(read.returncode, 0, read.stderr)
@@ -659,7 +659,7 @@ class BrowserTests(unittest.TestCase):
             )
             self.assertEqual(initialized.returncode, 0, initialized.stderr)
             kept = subprocess.run(
-                ["node", "cli/dist/cli.mjs", "keep", "Child variable", "--stdin"],
+                ["node", "cli/dist/cli.mjs", "keep", "Child item", "--stdin"],
                 capture_output=True, text=True, env=environment, input="kept by the child",
             )
             self.assertEqual(kept.returncode, 0, kept.stderr)
@@ -670,11 +670,11 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(read.returncode, 0, read.stderr)
             self.assertEqual(read.stdout, "kept by the child")
 
-    def test_端末のログインをブラウザで許可すると端末が本人として入り変数を読む(self):
+    def test_端末のログインをブラウザで許可すると端末が本人として入りアイテムを読む(self):
         import re, tempfile
         page, principal = self.passkey_account("Device approver")
-        path = self.variable(page, principal, "Approver variable", "Read after device sign-in")
-        variable_id = path.rstrip("/").split("/")[-1]
+        path = self.item(page, principal, "Approver item", "Read after device sign-in")
+        item_id = path.rstrip("/").split("/")[-1]
         with tempfile.TemporaryDirectory() as home:
             environment = {key: value for key, value in os.environ.items() if not key.startswith("FOUNDATION_")}
             environment["XDG_CONFIG_HOME"] = home
@@ -698,7 +698,7 @@ class BrowserTests(unittest.TestCase):
             stdout, stderr = login.communicate(timeout=60)
             self.assertEqual(login.returncode, 0, stderr)
             self.assertEqual(json.loads(stdout)["principal"]["id"], principal["id"])
-            read = subprocess.run(["node", "cli/dist/cli.mjs", "read", variable_id], capture_output=True, text=True, env=environment)
+            read = subprocess.run(["node", "cli/dist/cli.mjs", "read", item_id], capture_output=True, text=True, env=environment)
             self.assertEqual(read.returncode, 0, read.stderr)
             self.assertEqual(read.stdout, "Read after device sign-in")
 
@@ -752,14 +752,14 @@ class BrowserTests(unittest.TestCase):
     def test_項目を相手に渡し受け取り承認で所有者を変更する(self):
         sender, owner = self.passkey_account("Transfer sender")
         receiver, recipient = self.passkey_account("Transfer recipient")
-        path = self.variable(sender, owner, "Transferred variable", "transferred-browser-value")
+        path = self.item(sender, owner, "Transferred item", "transferred-browser-value")
         resource_id = path.rsplit("/", 1)[1]
         sender.get_by_role("link", name="所有者を変更", exact=True).click()
         sender.get_by_role("textbox", name="新しい所有者のプリンシパルID", exact=True).fill(recipient["id"])
         sender.get_by_role("button", name="所有者を変更", exact=True).click()
         sender.wait_for_url("**/requests/*")
         execution_link = sender.url
-        change = "Transferred variable の所有者を Transfer recipient に変更"
+        change = "Transferred item の所有者を Transfer recipient に変更"
         expect(sender.get_by_role("heading", name="所有者の変更", exact=True)).to_be_visible()
         expect(sender.get_by_role("status")).to_have_text("Transfer recipientの承認待ち")
         expect(sender.get_by_text(change, exact=True)).to_be_visible()
@@ -800,9 +800,9 @@ class BrowserTests(unittest.TestCase):
         expect(receiver.get_by_role("heading", name="所有者の変更", exact=True)).to_be_visible()
         resource = receiver.request.get(ORIGIN + "/api/resources/" + resource_id).json()
         self.assertEqual(resource["ownerId"], recipient["id"])
-        receiver.goto(f"{ORIGIN}/p/{recipient['id']}/variables/{resource_id}")
+        receiver.goto(f"{ORIGIN}/p/{recipient['id']}/items/{resource_id}")
         receiver.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(receiver.get_by_role("textbox", name="値", exact=True)).to_have_value("transferred-browser-value")
+        expect(receiver.get_by_role("textbox", name="value", exact=True)).to_have_value("transferred-browser-value")
         receiver.screenshot(path=str(ARTIFACTS / "resource-transfer-received-ja.png"), full_page=True)
 
     def test_秘密鍵を開かずにオブジェクトを渡し相手の承認後にダウンロードする(self):
@@ -843,7 +843,7 @@ class BrowserTests(unittest.TestCase):
         receiver, recipient = self.passkey_account("Declining transfer recipient")
         for action in ["decline", "withdraw"]:
             with self.subTest(action=action):
-                path = self.variable(sender, owner, "Declined variable " + action, "kept by sender")
+                path = self.item(sender, owner, "Declined item " + action, "kept by sender")
                 resource_id = path.rsplit("/", 1)[1]
                 sender.get_by_role("link", name="所有者を変更", exact=True).click()
                 sender.get_by_role("textbox", name="新しい所有者のプリンシパルID", exact=True).fill(recipient["id"])
@@ -862,7 +862,7 @@ class BrowserTests(unittest.TestCase):
                     expect(sender.get_by_text("取り下げ", exact=True)).to_be_visible()
                 self.assertEqual(sender.request.get(ORIGIN + "/api/resources/" + resource_id).json()["ownerId"], owner["id"])
 
-    def test_メンバー追加と所有者変更で変数を引き継ぐ(self):
+    def test_メンバー追加と所有者変更でアイテムを引き継ぐ(self):
         owner, principal = self.passkey_account("Project owner")
         member, recipient = self.passkey_account("Project member")
         successor, new_owner = self.passkey_account("Project successor")
@@ -871,15 +871,15 @@ class BrowserTests(unittest.TestCase):
         owner.get_by_role("button", name="作成", exact=True).click()
         expect(owner.get_by_role("heading", name="Shared project", exact=True)).to_be_visible()
         project = {"id": owner.url.rsplit("/", 1)[1]}
-        variable_path = self.variable(owner, project, "Team variable", "team-variable-value")
+        item_path = self.item(owner, project, "Team item", "team-item-value")
         owner.goto(f"{ORIGIN}/p/{project['id']}/principals")
         owner.get_by_role("textbox", name="相手のプリンシパルID").fill(recipient["id"])
         self.select(owner, "関係", "メンバー")
         owner.get_by_role("button", name="追加", exact=True).click()
         expect(owner.get_by_text("Project member は Shared project のメンバー", exact=True)).to_be_visible()
-        member.goto(variable_path)
+        member.goto(item_path)
         member.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(member.get_by_role("textbox", name="値", exact=True)).to_have_value("team-variable-value")
+        expect(member.get_by_role("textbox", name="value", exact=True)).to_have_value("team-item-value")
         owner.goto(f"{ORIGIN}/p/{project['id']}/settings/general")
         owner.get_by_role("textbox", name="新しい所有者のプリンシパルID").fill(new_owner["id"])
         owner.get_by_role("button", name="所有者を変更", exact=True).click()
@@ -893,14 +893,14 @@ class BrowserTests(unittest.TestCase):
         successor.get_by_role("button", name="承認", exact=True).click()
         expect(successor.get_by_role("heading", name="プリンシパルを譲りました", exact=True)).to_be_visible()
         expect(successor.get_by_role("status")).to_have_text("プリンシパルを譲りました")
-        successor.goto(variable_path)
+        successor.goto(item_path)
         successor.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(successor.get_by_role("textbox", name="値", exact=True)).to_have_value("team-variable-value")
+        expect(successor.get_by_role("textbox", name="value", exact=True)).to_have_value("team-item-value")
 
-    def test_委任先と委任元を表示し委任先が変数を開き解除後は開けなくなる(self):
+    def test_委任先と委任元を表示し委任先がアイテムを開き解除後は開けなくなる(self):
         owner, principal = self.passkey_account("Key owner")
         agent, delegate = self.passkey_account("Key delegate")
-        variable_path = self.variable(owner, principal, "Delegate variable", "delegate-variable-value")
+        item_path = self.item(owner, principal, "Delegate item", "delegate-item-value")
         owner.goto(f"{ORIGIN}/p/{principal['id']}/principals")
         owner.get_by_role("textbox", name="相手のプリンシパルID").fill(delegate["id"])
         owner.get_by_role("button", name="追加", exact=True).click()
@@ -912,12 +912,12 @@ class BrowserTests(unittest.TestCase):
         expect(agent.get_by_text("Key owner は Key delegate の委任元", exact=True)).to_be_visible()
         print("Rendered delegator: " + agent.locator("main").inner_text(), flush=True)
         agent.screenshot(path=str(ARTIFACTS / "delegator-ja.png"), full_page=True)
-        agent.goto(variable_path)
+        agent.goto(item_path)
         agent.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(agent.get_by_role("textbox", name="値", exact=True)).to_have_value("delegate-variable-value")
+        expect(agent.get_by_role("textbox", name="value", exact=True)).to_have_value("delegate-item-value")
         line.get_by_role("button", name="権限を解除", exact=True).click()
         expect(owner.get_by_text("Key delegate は Key owner の委任先", exact=True)).to_be_hidden()
-        agent.goto(variable_path)
+        agent.goto(item_path)
         expect(agent.get_by_text("この操作を行う権限がありません。", exact=True)).to_be_visible()
         expect(agent.get_by_role("button", name="内容を表示", exact=True)).to_be_hidden()
 
@@ -1503,36 +1503,36 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_label("クライアントシークレット", exact=True)).to_be_visible()
         expect(page.get_by_label("コールバックURL", exact=True)).to_have_value(ORIGIN + "/oauth/callback")
 
-    def test_依頼の画面で機密の変数を入力して承認すると暗号化して保存する(self):
+    def test_依頼の画面で機密のアイテムを入力して承認すると暗号化して保存する(self):
         sender, _ = self.passkey_account("Value requester")
         receiver, principal = self.passkey_account("Value approver", mobile=True)
         response = sender.request.post(ORIGIN + "/api/requests", data={"to": principal["id"],
             "message": "作業で使用する値を保存してください。", "operation": {
-            "name": "variable.save", "input": {
-                "ownerId": "$approver", "name": "Requested variable", "value": ""
-            }, "inputs": [{"pointer": "/value", "label": "Private value", "secret": True}]
+            "name": "item.save", "input": {
+                "ownerId": "$approver", "name": "Requested item", "values": [{"name": "Private value", "hidden": True}]
+            }
         }}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
         asked = response.json()
         receiver.goto(asked["url"])
-        expect(receiver.get_by_role("heading", name="変数を保存する", exact=True)).to_be_visible()
+        expect(receiver.get_by_role("heading", name="アイテムを保存する", exact=True)).to_be_visible()
         expect(receiver.get_by_text("Value requesterからの依頼", exact=True)).to_be_visible()
         expect(receiver.get_by_text("作業で使用する値を保存してください。", exact=True)).to_be_visible()
-        expect(receiver.get_by_text("Requested variable", exact=True)).to_be_visible()
-        receiver.get_by_role("textbox", name="値", exact=True).fill("requested-private-value")
+        expect(receiver.get_by_text("Requested item", exact=True)).to_be_visible()
+        receiver.get_by_role("textbox", name="Private value", exact=True).fill("requested-private-value")
         self.assertLessEqual(receiver.evaluate("document.documentElement.scrollWidth"), 391)
-        receiver.screenshot(path=str(ARTIFACTS / "variable-request-mobile-ja.png"), full_page=True)
+        receiver.screenshot(path=str(ARTIFACTS / "item-request-mobile-ja.png"), full_page=True)
         self.select(receiver, "言語", "English")
-        expect(receiver.get_by_role("heading", name="Save a variable", exact=True)).to_be_visible()
-        receiver.screenshot(path=str(ARTIFACTS / "variable-request-mobile-en.png"), full_page=True)
+        expect(receiver.get_by_role("heading", name="Save an item", exact=True)).to_be_visible()
+        receiver.screenshot(path=str(ARTIFACTS / "item-request-mobile-en.png"), full_page=True)
         self.select(receiver, "Language", "日本語")
         receiver.get_by_role("button", name="承認", exact=True).click()
-        expect(receiver.get_by_role("heading", name="変数を保存しました", exact=True)).to_be_visible(timeout=15000)
-        expect(receiver.get_by_role("link", name="Requested variable", exact=True)).to_be_visible()
+        expect(receiver.get_by_role("heading", name="アイテムを保存しました", exact=True)).to_be_visible(timeout=15000)
+        expect(receiver.get_by_role("link", name="Requested item", exact=True)).to_be_visible()
         result = performed(sender, asked["id"])["result"]
-        receiver.goto(f"{ORIGIN}/p/{principal['id']}/variables/{result['id']}")
+        receiver.goto(f"{ORIGIN}/p/{principal['id']}/items/{result['id']}")
         receiver.get_by_role("button", name="内容を表示", exact=True).click()
-        expect(receiver.get_by_role("textbox", name="値", exact=True)).to_have_value("requested-private-value")
+        expect(receiver.get_by_role("textbox", name="Private value", exact=True)).to_have_value("requested-private-value")
 
     def test_依頼の内容を確認して承認し新しいプリンシパルを作成する(self):
         sender, _ = self.passkey_account("Requester")
@@ -1599,13 +1599,13 @@ class BrowserTests(unittest.TestCase):
         self.select(page, "言語", "English")
         page.get_by_role("button", name="Open navigation", exact=True).click()
         expect(page.get_by_role("dialog")).to_be_visible()
-        page.get_by_role("link", name="Variables", exact=True).click()
+        page.get_by_role("link", name="Items", exact=True).click()
         page.get_by_role("link", name="Create", exact=True).click()
-        expect(page.get_by_role("heading", name="Create variable", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Create item", exact=True)).to_be_visible()
         page.get_by_role("textbox", name="Name", exact=True).fill("Mobile value")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 391)
         page.get_by_role("link", name="Cancel", exact=True).click()
-        expect(page.get_by_role("heading", name="Variables", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Items", exact=True)).to_be_visible()
         page.reload()
         expect(page.get_by_role("button", name="Sign out", exact=True)).to_be_visible()
 

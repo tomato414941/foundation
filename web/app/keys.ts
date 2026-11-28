@@ -327,9 +327,11 @@ export async function receiveKeys(receiving: Receiving, principalId: string) {
   await keep(principalId, keys.data);
   return true;
 }
-export async function decryptVariable(id: string, principalId: string) {
+// One value of an item, opened in this browser.
+export async function openItemValue(id: string, name: string, principalId: string) {
   const { custodyClient } = await import('./custody');
-  return (await custodyClient(principalId)).reveal(id);
+  const client = await custodyClient(principalId);
+  return (await client.itemValue((await client.read(id)).content, name)).bytes;
 }
 
 // A principal's export as its holder keeps it: this browser opens each value sealed for the signed-in principal's key,

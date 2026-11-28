@@ -3,6 +3,7 @@ import pg from 'pg';
 import type { Configuration } from './config.js';
 import { Vault } from './vault.js';
 import { migrateRequests } from './migrations/018-single-request-operation.js';
+import { migrateItems } from './migrations/019-items.js';
 import type { PoolClient, QueryResultRow } from 'pg';
 
 export type Queryable = Pick<pg.Pool, 'query'>;
@@ -11,8 +12,9 @@ export const SchemaMigration = '001-foundation-schema';
 // has applied are left out; a database made from the current schema is marked as having applied these.
 const SqlMigrations = ['012-ssh-records', '013-no-key-rotations', '014-server-decided-sealing', '015-no-payments', '016-no-request-links',
   '017-ssh-connections'];
-const SingleOperation = '018-single-request-operation';
-const RequiredMigrations = [SchemaMigration, ...SqlMigrations, SingleOperation];
+// Migrations that read what the vault keeps encrypted, applied after those above, in order.
+const VaultMigrations = [['018-single-request-operation', migrateRequests], ['019-items', migrateItems]] as const;
+const RequiredMigrations = [SchemaMigration, ...SqlMigrations, ...VaultMigrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;
   constructor(url: string, options: { max?: number; schema?: string } = {}) {
@@ -42,10 +44,11 @@ export class Database {
           await client.query(await readFile(new URL(`./migrations/${name}.sql`, import.meta.url), 'utf8'));
           await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
         }
-      if (!await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [SingleOperation], client)) {
-        await migrateRequests(client, await Vault.open(client, config));
-        await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [SingleOperation]);
-      }
+      for (const [name, migrate] of VaultMigrations)
+        if (!await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [name], client)) {
+          await migrate(client, await Vault.open(client, config));
+          await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
+        }
     });
   }
   async assertReady() {

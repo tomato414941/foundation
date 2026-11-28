@@ -7,12 +7,12 @@ import { Link, redirect, useActionData, useLoaderData } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/resource';
 import { CatalogMethod, Resource } from '../../../shared/contracts';
-import type { ConnectionView } from '../../../shared/contracts';
+import type { ConnectionView, ItemValueView } from '../../../shared/contracts';
 import { catalogDefinition } from '../../../shared/connection-methods';
 import { connectionConsole } from '../../../shared/connection-fields';
 import { decode } from '../../../shared/encryption';
 import { api, actionResult, ApiFailure } from '../api';
-import { decryptVariable, requireKeys } from '../keys';
+import { openItemValue, requireKeys } from '../keys';
 import {
   Bytes,
   Confirm,
@@ -58,7 +58,6 @@ export default function ResourceDetail() {
   const { session } = useWorkspace();
   const { t } = useTranslation();
   const task = useTask();
-  const [content, setContent] = useState<Uint8Array | null>(null);
   const [link, setLink] = useState<{
     url: string;
     expiresAt: string;
@@ -67,10 +66,6 @@ export default function ResourceDetail() {
   const can = (action: (typeof item.permissions)[number]) => item.permissions.includes(action);
   if (item.kind === 'connection')
     return <ConnectionDetail key={item.id} item={item} serviceConsole={serviceConsole} />;
-  const reveal = async () => {
-    await requireKeys(session.principal!.id);
-    return decryptVariable(item.id, session.principal!.id);
-  };
   return (
     <Page
       title={item.name}
@@ -97,36 +92,13 @@ export default function ResourceDetail() {
     >
       <ErrorNotice error={task.error ?? (result && 'error' in result ? result.error : null)} />
       <Panel><BoxDetails item={item} /></Panel>
-      {item.kind === 'variable' && can('reveal') && (
-        <Panel>
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <Button
-              loading={task.busy}
-              onClick={() => task.run(async () => setContent(content ? null : await reveal()))}
-              variant="default"
-            >
-              {t(content ? 'hide' : 'reveal')}
-            </Button>
-            <Button
-              loading={task.busy}
-              onClick={() => task.run(async () => saveFile(await reveal(), item.name))}
-              variant="ghost"
-            >
-              {t('download')}
-            </Button>
+      {item.kind === 'item' && (
+        <Panel title={t('values')}>
+          <div className="divide-y">
+            {item.data.values.map(value => <ItemValueRow key={value.name} itemId={item.id} value={value}
+              fileName={item.data.values.length === 1 ? item.name : item.name + '-' + value.name}
+              principalId={session.principal!.id} opens={can('reveal')} />)}
           </div>
-          {content && (
-            <>
-              <TextareaField
-                label={t('value')}
-                value={decode(content)}
-                rows={3}
-                readOnly={true}
-                spellCheck={false}
-              />
-              <Copy value={decode(content)} />
-            </>
-          )}
         </Panel>
       )}
       {item.kind === 'object' && (
@@ -275,6 +247,49 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
   );
 }
 
+// One value of an item: a shown value is read here, a hidden one is opened in this browser when asked for.
+function ItemValueRow({ itemId, fileName, value, principalId, opens }: { itemId: string; fileName: string; value: ItemValueView;
+  principalId: string; opens: boolean }) {
+  const { t } = useTranslation();
+  const task = useTask();
+  const [content, setContent] = useState<Uint8Array | null>(null);
+  const reveal = async () => {
+    await requireKeys(principalId);
+    return openItemValue(itemId, value.name, principalId);
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-3 py-4 first:pt-0 last:pb-0">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 space-y-1">
+          <p className="font-medium wrap-anywhere">{value.name}</p>
+          {value.hidden
+            ? <p className="text-sm text-muted-foreground">{t('hiddenValue')} · <Bytes value={value.bytes} /></p>
+            : <p className="whitespace-pre-wrap wrap-anywhere">{value.text}<Copy value={value.text} /></p>}
+        </div>
+        {value.hidden && opens && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button loading={task.busy} variant="outline"
+              onClick={() => task.run(async () => setContent(content ? null : await reveal()))}>
+              {t(content ? 'hide' : 'reveal')}
+            </Button>
+            <Button loading={task.busy} variant="ghost"
+              onClick={() => task.run(async () => saveFile(await reveal(), fileName))}>
+              {t('download')}
+            </Button>
+          </div>
+        )}
+      </div>
+      <ErrorNotice error={task.error} />
+      {content && (
+        <>
+          <TextareaField label={value.name} value={decode(content)} rows={3} readOnly={true} spellCheck={false} />
+          <Copy value={decode(content)} />
+        </>
+      )}
+    </div>
+  );
+}
+
 function BoxDetails({ item }: { item: Exclude<Awaited<ReturnType<typeof clientLoader>>['resource'], ConnectionView> }) {
   const { t } = useTranslation();
   return (
@@ -289,11 +304,6 @@ function BoxDetails({ item }: { item: Exclude<Awaited<ReturnType<typeof clientLo
       <Detail label={t('updated')}>
         <DateText value={item.updatedAt} />
       </Detail>
-      {item.kind === 'variable' && (
-        <Detail label={t('size')}>
-          <Bytes value={item.data.bytes} />
-        </Detail>
-      )}
       {item.kind === 'object' && (
         <Detail label={t('size')}>
           <Bytes value={item.data.size} />

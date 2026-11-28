@@ -1,13 +1,16 @@
 import { z } from 'zod';
-import { Id, Invocation, Json, JsonObject, Name, Operation as RequestedOperation, OperationTitle, Principal, Proposal, Time } from './contracts.js';
+import { Id, Invocation, Json, JsonObject, Name, Operation as RequestedOperation, OperationTitle, Principal, Proposal, Time, ValueName,
+  distinctNames } from './contracts.js';
 
 export { Invocation } from './contracts.js';
 export type OperationCall = z.infer<typeof Invocation>;
 
 const destination = z.object({ ownerId: Id, name: Name, resourceId: Id.optional(),
   version: z.number().int().positive().optional() }).strict();
-// Secret material is supplied to the keyholder implementation, never to these public inputs.
-export const ValueSave = destination.extend({ value: z.literal('').optional() });
+// Secret material is supplied to the keyholder implementation, never to these public inputs. An item names the values it
+// is saved with, and which of them are hidden; what each holds is supplied with the secret material.
+export const ItemSave = destination.extend({ values: z.array(z.object({ name: ValueName, hidden: z.boolean() }).strict())
+  .min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.') });
 export const AppSave = destination.extend({ methodId: z.string().min(1).max(200), clientId: z.string().max(1000),
   fields: z.record(z.string(), z.string()).optional(), clientSecret: z.literal('').optional() });
 export const AuthorizeConnection = z.object({ ownerId: Id, connectionId: Id, version: z.number().int().positive(),

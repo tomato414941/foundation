@@ -1,11 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './support.js';
+import { fixture, openItemValue, sealItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { principal } from '../server/authorization.js';
-import { openItem, sealItem } from '../shared/custody.js';
-import { decode, encode } from '../shared/encryption.js';
+import { decode } from '../shared/encryption.js';
 
 test('委任先は持ち主の物を使い、変え、名前を変えられるが共有はできず、一つだけ渡された操作はその物でだけできる', async (t) => {
   const f = await fixture();
@@ -42,7 +41,7 @@ test('持ち主としてふるまえる者と一員だけがプリンシパル�
   assert.ok(!asMember.permissions.includes('transfer') && !asMember.permissions.includes('delete'));
   const asAgent = await f.principals.view(ai.actor, await f.principals.get(team.id));
   assert.deepEqual(asAgent.permissions, ['read', 'use']);
-  assert.ok(['variable', 'connection', 'app'].every(kind => asAgent.createKinds.includes(kind)));
+  assert.ok(['item', 'connection', 'app'].every(kind => asAgent.createKinds.includes(kind)));
   // What the team holds, the delegate opens, changes and removes, but does not let others into or pass on.
   assert.deepEqual(asAgent.items?.connection, ['read', 'update', 'delete', 'reveal']);
   assert.deepEqual(view.items?.connection, ['read', 'update', 'delete', 'share', 'transfer', 'reveal']);
@@ -105,18 +104,18 @@ test('委任先の線は包み直しを待たずに引けて外せ、委任先�
   assert.equal(await f.authorization.holds(ai.actor.id, await f.resources.get(row.id), 'reveal'), true);
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), [{ id: row.id }]);
   const recipients = await f.custody.recipients(await f.resources.get(row.id));
-  await f.custody.put(owner.actor, { id: row.id, name: 'Token', kind: 'variable', ownerId: owner.actor.id, version: row.version,
-    content: await sealItem(encode('owner value'), recipients, 2, { bytes: 11 }) });
+  await f.custody.put(owner.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: owner.actor.id, version: row.version,
+    content: await sealItemValue('owner value', recipients, 2) });
   const shared = await f.custody.read(ai.actor, row.id);
-  assert.equal(decode(await openItem(shared.content, ai.keys.privateKey, ai.keys.publicKey)), 'owner value');
-  await f.custody.put(ai.actor, { id: row.id, name: 'Token', kind: 'variable', ownerId: owner.actor.id, version: shared.version,
-    content: await sealItem(encode('agent value'), recipients, 3, { bytes: 11 }) });
+  assert.equal(decode(await openItemValue(shared.content, ai.keys)), 'owner value');
+  await f.custody.put(ai.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: owner.actor.id, version: shared.version,
+    content: await sealItemValue('agent value', recipients, 3) });
   await assert.rejects(f.relations.draw(ai.actor, { subjectId: friend.actor.id, relation: 'revealer', objectId: row.id }),
     { code: 'forbidden' });
   await f.relations.erase(owner.actor, line);
   await assert.rejects(f.custody.read(ai.actor, row.id), { code: 'forbidden' });
   const kept = await f.custody.read(owner.actor, row.id);
-  assert.equal(decode(await openItem(kept.content, owner.keys.privateKey, owner.keys.publicKey)), 'agent value');
+  assert.equal(decode(await openItemValue(kept.content, owner.keys)), 'agent value');
 });
 
 test('委任先も持ち主の項目を作れ、その項目は持ち主と委任先の全員に包む', async (t) => {
@@ -125,8 +124,8 @@ test('委任先も持ち主の項目を作れ、その項目は持ち主と委�
   const owner = await f.person('Owner'), ai = await f.person('Agent'), friend = await f.person('Friend');
   await f.relations.draw(owner.actor, { subjectId: ai.actor.id, relation: 'delegate', objectId: owner.actor.id });
   const write = async (people: Array<{ keys: { publicKey: typeof owner.keys.publicKey } }>) => ({ id: crypto.randomUUID(),
-    name: 'Agent value', kind: 'variable' as const, ownerId: owner.actor.id,
-    content: await sealItem(encode('value'), people.map(person => person.keys), 1, { bytes: 5 }) });
+    name: 'Agent value', kind: 'item' as const, ownerId: owner.actor.id,
+    content: await sealItemValue('value', people.map(person => person.keys), 1) });
   const created = await f.custody.put(ai.actor, await write([owner, ai]));
   assert.equal(created.owner_id, owner.actor.id);
   await assert.rejects(f.custody.put(ai.actor, await write([owner, ai, friend])), { code: 'recipients_changed' });
@@ -288,7 +287,7 @@ test('鍵で守られた項目は、新しい持ち主向けに包んだ内容�
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), other = await f.person('Other');
   const row = await f.keep(owner.actor, owner.actor.id, 'Token', 'kept value');
-  const passed = await sealItem(encode('kept value'), await f.custody.ownerRecipients(other.actor.id), 2, { bytes: 10 });
+  const passed = await sealItemValue('kept value', await f.custody.ownerRecipients(other.actor.id), 2);
   const asked = await call(owner, '/api/resources/' + row.id + '/transfer', { to: other.actor.id, version: row.version, content: passed });
   assert.equal(asked.statusCode, 202, asked.body);
   assert.deepEqual(asked.json().proposal, { kind: 'transfer', item: { id: row.id, name: 'Token' }, to: { id: other.actor.id, name: 'Other' } });
@@ -296,6 +295,6 @@ test('鍵で守られた項目は、新しい持ち主向けに包んだ内容�
   const approvedResponse = await call(other, '/api/requests/' + asked.json().id + '/approve');
   assert.equal(approvedResponse.json().state, 'approved', approvedResponse.body);
   assert.equal((await f.resources.get(row.id)).owner_id, other.actor.id);
-  assert.equal(decode(await openItem((await f.custody.read(other.actor, row.id)).content, other.keys.privateKey, other.keys.publicKey)),
+  assert.equal(decode(await openItemValue((await f.custody.read(other.actor, row.id)).content, other.keys)),
     'kept value');
 });

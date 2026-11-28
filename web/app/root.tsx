@@ -8,7 +8,7 @@ import {
   History,
   House,
   Inbox,
-  Variable,
+  KeyRound,
   Link2,
   LogOut,
   Menu,
@@ -48,7 +48,7 @@ import './app.css';
 
 export const meta: Route.MetaFunction = () => [
   { title: 'Foundation' },
-  { name: 'description', content: 'Manage service connections and variables.' },
+  { name: 'description', content: 'Manage service connections and items.' },
   { name: 'theme-color', content: '#0a0a0a' },
 ];
 export async function clientLoader({ request }: Route.ClientLoaderArgs) {
@@ -116,7 +116,7 @@ export default function App() {
     [
       ['home', prefix, House],
       ['services', prefix + '/services', Link2],
-      ['variables', prefix + '/variables', Variable],
+      ['items', prefix + '/items', KeyRound],
       ['storage', prefix + '/storage', Folder],
       ['principals', prefix + '/principals', Users],
       ['operations', prefix + '/operations', History],

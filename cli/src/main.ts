@@ -20,6 +20,7 @@ import { Client, ApiError, UnreadableResponse } from './client.js';
 import { configPath, listIdentities, origin, readIdentity, saveIdentity, secureWrite, useIdentity } from './config.js';
 import { execute } from './execute.js';
 import { deviceKeys, localInputs, privateClient } from './custody.js';
+import type { ItemValueInput } from '../../shared/client.js';
 import { openExportLine } from '../../shared/custody.js';
 import { RequestCreate, RequestView } from '../../shared/operations.js';
 import { awaitRequestedConnection, chooseMethod, connectionInput, connectionOutput, connectionOwner, existingConnection, flowOutput,
@@ -52,8 +53,12 @@ Usage: foundation <command> [options]
   connect wait ID                      Wait for the owner to finish a requested connection
   connect continue ID                  Finish a connection this machine started, or one a browser could not
                                        finish that this machine may make
-  keep NAME (--file FILE | --stdin)    Seal and save a variable
-  read ID [--output FILE]               Open a variable you may open
+  keep NAME (--file FILE | --stdin)    Save an item with one hidden value, sealed on this machine
+  keep NAME [--hidden VALUE=TEXT] ... [--shown VALUE=TEXT] ...
+                                       Save named values in an item: hidden ones are sealed, shown ones are
+                                       read with the item. Values the item has and you do not name are kept
+  read ID [--value NAME] [--output FILE]
+                                       Open a value of an item you may open
   export --output FILE [--owner ID]    Write everything a principal keeps to a file, with the values this
                                        machine may open opened
   exec --inputs JSON -- COMMAND ...    Give opened values to a local command
@@ -72,6 +77,10 @@ Options:
   --why TEXT             Why a connection is requested, shown to its owner
   --new                  Ask for another connection even if the owner has one
   --field NAME=VALUE     A value a connection is made with; give a secret as @FILE or @- (repeatable)
+  --hidden VALUE=TEXT    A value an item keeps sealed; give it as @FILE or @- to keep it off the command
+                         line (repeatable)
+  --shown VALUE=TEXT     A value anyone who sees the item reads (repeatable)
+  --value NAME           The value read opens, when the item has several
   --to ID                Principal asked for delegation
   --message TEXT         Message shown with a delegation request
   --principal ID         Act as this saved identity for one command
@@ -121,6 +130,9 @@ const options = {
   connection: textOption,
   needs: { type: 'string' as const, multiple: true as const },
   field: { type: 'string' as const, multiple: true as const },
+  hidden: { type: 'string' as const, multiple: true as const },
+  shown: { type: 'string' as const, multiple: true as const },
+  value: textOption,
   scope: { type: 'string' as const, multiple: true as const },
   app: textOption,
   why: textOption,
@@ -163,18 +175,20 @@ async function text(value: string) {
       ? await readFile(value.slice(1), 'utf8')
       : value;
 }
-// The values a connection is made with, each given as NAME=VALUE.
-async function fieldValues(entries: string[]) {
-  const fields: Record<string, string> = {};
+// Values given as NAME=VALUE, each once, in the order given.
+async function namedValues(entries: string[], option: string) {
+  const values: Array<[string, string]> = [];
   for (const entry of entries) {
     const at = entry.indexOf('=');
-    if (at < 1) throw new Error('Give each --field as NAME=VALUE.');
+    if (at < 1) throw new Error('Give each ' + option + ' as NAME=VALUE.');
     const name = entry.slice(0, at);
-    if (Object.hasOwn(fields, name)) throw new Error('Give the field ' + name + ' once.');
-    fields[name] = await text(entry.slice(at + 1));
+    if (values.some(([given]) => given === name)) throw new Error('Give ' + name + ' once.');
+    values.push([name, await text(entry.slice(at + 1))]);
   }
-  return fields;
+  return values;
 }
+// The values a connection is made with.
+const fieldValues = async (entries: string[]) => Object.fromEntries(await namedValues(entries, '--field'));
 async function json(value: string | undefined, fallback: unknown = {}) {
   if (!value) return fallback;
   const source = await text(value);
@@ -337,30 +351,49 @@ async function waitFor<T>(fetcher: () => Promise<T>, state: (value: T) => string
   }
 }
 async function keep(client: Client, args: Arguments, owner: string) {
-  const name = Name.parse(requireArgument(args.positionals[0], 'Supply the variable name.'));
-  if (Boolean(args.values.file) === Boolean(args.values.stdin))
-    throw new Error('Choose exactly one of --file or --stdin.');
-  const content = args.values.file ? await readFile(args.values.file) : await stdin(1_000_000);
-  if (content.length > 1_000_000) throw new Error('A variable must be at most 1,000,000 bytes.');
+  const name = Name.parse(requireArgument(args.positionals[0], 'Supply the item name.'));
+  if (args.values.file && args.values.stdin) throw new Error('Choose one of --file or --stdin.');
+  // A file or standard input is the hidden value named "value", kept as the bytes it is.
+  const given: ItemValueInput[] = [
+    ...(await namedValues(args.values.shown ?? [], '--shown')).map(([value, text]) => ({ name: value, hidden: false as const, text })),
+    ...(args.values.file || args.values.stdin ? [{ name: 'value', hidden: true as const,
+      bytes: new Uint8Array(args.values.file ? await readFile(args.values.file) : await stdin(1_000_000)) }] : []),
+    ...(await namedValues(args.values.hidden ?? [], '--hidden')).map(([value, text]) => ({ name: value, hidden: true as const,
+      bytes: new TextEncoder().encode(text) })),
+  ];
+  if (!given.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
+  if (new Set(given.map(value => value.name)).size !== given.length) throw new Error('Give each value of the item once.');
   let after: string | null = null,
-    existing: Extract<ResourceView, { kind: 'variable' }> | undefined;
+    existing: Extract<ResourceView, { kind: 'item' }> | undefined;
   do {
     const search = new URLSearchParams({
-      kind: 'variable',
+      kind: 'item',
       query: name,
       limit: '200',
       ...(after ? { after } : {}),
     });
     const page = await client.json('/api/principals/' + owner + '/resources?' + search, {}, listOf(Resource));
     existing = page.items.find(
-      (item): item is Extract<ResourceView, { kind: 'variable' }> =>
-        item.kind === 'variable' && item.name === name,
+      (item): item is Extract<ResourceView, { kind: 'item' }> =>
+        item.kind === 'item' && item.name === name,
     );
     after = page.next;
   } while (after && !existing);
-  // The value is sealed on this machine for everyone Foundation lists as able to open it.
+  // The values are sealed on this machine for everyone Foundation lists as able to open the item. What the item holds
+  // and is not given again is kept, which means opening it here.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
-  await output(await custody.save({ id: existing?.id ?? randomUUID(), ownerId: owner, kind: 'variable' }, name, content,
+  const held = existing?.data.values ?? [], unnamed = held.filter(value => !given.some(entry => entry.name === value.name));
+  if (previous && !previous.opens && unnamed.some(value => value.hidden))
+    throw new Error('This item is not sealed for the key of this identity yet. Give each of its hidden values again: ' +
+      unnamed.flatMap(value => value.hidden ? [value.name] : []).join(', ') + '.');
+  const opened = previous && unnamed.some(value => value.hidden) ? await custody.values(previous.content) : [];
+  // A value keeps its place in the item when it is given again, and a new one comes after those the item has.
+  const values = [
+    ...held.map((value): ItemValueInput => given.find(entry => entry.name === value.name)
+      ?? (value.hidden ? opened.find(entry => entry.name === value.name)! : value)),
+    ...given.filter(value => !held.some(entry => entry.name === value.name)),
+  ];
+  await output(await custody.saveItem({ id: existing?.id ?? randomUUID(), ownerId: owner, kind: 'item' }, name, values,
     { previous }), args);
 }
 
@@ -527,8 +560,10 @@ async function main(argv: string[]) {
     return 0;
   }
   if (command === 'read') {
-    const id = Id.parse(requireArgument(args.positionals[0], 'Supply the resource ID.'));
-    const bytes = await (await privateClient(client)).custody.reveal(id);
+    const id = Id.parse(requireArgument(args.positionals[0], 'Supply the item ID.'));
+    const { custody } = await privateClient(client), saved = await custody.read(id);
+    if (saved.kind !== 'item') throw new Error('Choose an item. A connection is used with exec.');
+    const { bytes } = await custody.itemValue(saved.content, args.values.value);
     if (args.values.output) await secureWrite(args.values.output, bytes, !!args.values.force);
     else process.stdout.write(bytes);
     return 0;

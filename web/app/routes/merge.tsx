@@ -3,7 +3,6 @@ import { Form, Link, redirect, useActionData, useLoaderData } from 'react-router
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/merge';
 import type { PublicEncryptionKey, ResourceView } from '../../../shared/contracts';
-import { sealItem } from '../../../shared/custody';
 import type { SealedItemValue } from '../../../shared/custody';
 import { actionResult, api, signedIn } from '../api';
 import { custodyClient } from '../custody';
@@ -33,8 +32,7 @@ export async function clientAction({ params }: Route.ClientActionArgs) {
     const previous = await custodyClient(plan.from.id);
     const contents: Record<string, { version: number; content: SealedItemValue }> = {};
     for (const item of plan.protectedItems)
-      contents[item.id] = { version: item.version, content: await sealItem(await previous.open(item.content), plan.recipients,
-        item.content.revision + 1, item.content.metadata) };
+      contents[item.id] = { version: item.version, content: await previous.reseal(item.content, plan.recipients) };
     await api('/account/merge/' + params.id, { method: 'POST', body: { contents } });
     return redirect('/account');
   });

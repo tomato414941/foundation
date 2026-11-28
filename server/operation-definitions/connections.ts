@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import * as C from '../../shared/contracts.js';
 import * as P from '../../shared/protocol.js';
-import { AppSave, AuthorizeConnection, ConnectService, ValueSave } from '../../shared/operations.js';
+import { AppSave, AuthorizeConnection, ConnectService, ItemSave } from '../../shared/operations.js';
 import { canonical } from '../../shared/digest.js';
 import { connectionMethod, selectScopes } from '../../shared/connection-methods.js';
 import { publicConnectionFields, ConnectionFieldError } from '../../shared/connection-fields.js';
@@ -48,7 +48,7 @@ export function defineConnections(definitions: DefinitionRegistry,
     if (Object.entries(input.fields ?? {}).some(([key, value]) => value && fields[key] !== value))
       fail(409, 'operation_changed', 'Use the service settings approved by this operation.');
   };
-  const savePrivate = async (who: Parameters<Custody['put']>[0], input: z.infer<typeof ValueSave> | z.infer<typeof AppSave>,
+  const savePrivate = async (who: Parameters<Custody['put']>[0], input: z.infer<typeof ItemSave> | z.infer<typeof AppSave>,
     proof: C.JsonValue, kind: ProtectedKindName) => {
     const write = P.ProtectedWrite.parse(proof);
     if (write.ownerId !== input.ownerId || write.kind !== kind || write.name !== input.name ||
@@ -58,11 +58,15 @@ export function defineConnections(definitions: DefinitionRegistry,
     if ('methodId' in input && (write.content.metadata.methodId !== input.methodId || write.content.metadata.clientId !== input.clientId))
       fail(409, 'operation_changed', 'Save the application prepared by this operation.');
     if ('methodId' in input) await requireFields(who, input, write.content.metadata);
+    // An item is saved with the values the operation names, each hidden or shown as it says.
+    if ('values' in input && canonical(C.ItemData.safeParse(write.content.metadata).data?.values
+      .map(({ name, hidden }) => ({ name, hidden })) ?? null) !== canonical(input.values))
+      fail(409, 'operation_changed', 'Save the values named by this operation.');
     return resources.view(who, await custody.put(who, write));
   };
-  definitions.define('variable.save', ValueSave, ['変数を保存する', 'Save a variable'], keyholder,
-    { keyholder: true, configure: ['name'], secret: pointer => pointer === '/value',
-      complete: (who, input, proof) => savePrivate(who, input, proof, 'variable') });
+  definitions.define('item.save', ItemSave, ['アイテムを保存する', 'Save an item'], keyholder,
+    { keyholder: true, configure: ['name'],
+      complete: (who, input, proof) => savePrivate(who, input, proof, 'item') });
   definitions.define('app.save', AppSave, ['アプリを保存する', 'Save an application'], keyholder,
     { keyholder: true, configure: ['name', 'clientId', 'fields'],
       secret: pointer => pointer === '/clientSecret' || /^\/fields\/[^/]+$/.test(pointer),

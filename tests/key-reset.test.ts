@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './support.js';
+import { fixture, openItemValue, sealItemValue } from './support.js';
 import { addPasskey, softwarePasskey } from './passkey-support.js';
 import type { Actor } from '../server/authorization.js';
-import { decode, encode, newIdentityKeys, publicPart, wrap } from '../shared/encryption.js';
+import { decode, newIdentityKeys, publicPart, wrap } from '../shared/encryption.js';
 import type { IdentityKeysValue } from '../shared/encryption.js';
-import { openItem, sealItem, sealedFor } from '../shared/custody.js';
+import { sealedFor } from '../shared/custody.js';
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -92,7 +92,7 @@ test('作り直しの申請を取り消すと、登録しておいた新しい�
   assert.deepEqual((await f.principals.get(person.actor.id)).public_key, person.keys.publicKey);
 });
 
-test('作り直す前の鍵向けに包んだ変数は開けず、新しい鍵向けに値を入れ直す', async t => {
+test('作り直す前の鍵向けに包んだアイテムは開けず、新しい鍵向けに値を入れ直す', async t => {
   const f = await fixture(); t.after(f.close);
   const person = await signedIn(f), other = await f.person('Other');
   const row = await f.keep(person.actor, person.actor.id, 'Token', 'lost value');
@@ -102,12 +102,12 @@ test('作り直す前の鍵向けに包んだ変数は開けず、新しい鍵�
   const sealed = await f.custody.read(person.actor, row.id);
   assert.equal(await sealedFor(sealed.content, next.publicKey), false);
   assert.deepEqual(await f.custody.ownerRecipients(person.actor.id), [{ id: person.actor.id, name: 'Owner', publicKey: next.publicKey }]);
-  await assert.rejects(f.custody.put(other.actor, { id: row.id, name: 'Token', kind: 'variable', ownerId: person.actor.id,
-    version: row.version, content: await sealItem(encode('taken'), [other.keys], 2, { bytes: 5 }) }), { code: 'forbidden' });
-  await f.custody.put(person.actor, { id: row.id, name: 'Token', kind: 'variable', ownerId: person.actor.id, version: row.version,
-    content: await sealItem(encode('entered again'), [next], 2, { bytes: 13 }) });
+  await assert.rejects(f.custody.put(other.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: person.actor.id,
+    version: row.version, content: await sealItemValue('taken', [other.keys], 2) }), { code: 'forbidden' });
+  await f.custody.put(person.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: person.actor.id, version: row.version,
+    content: await sealItemValue('entered again', [next], 2) });
   const current = (await f.custody.read(person.actor, row.id)).content;
-  assert.equal(decode(await openItem(current, next.privateKey, next.publicKey)), 'entered again');
+  assert.equal(decode(await openItemValue(current, next)), 'entered again');
 });
 
 test('共有した相手が鍵を作り直すと、所有者が包み直す項目に挙げる', async t => {
@@ -116,8 +116,8 @@ test('共有した相手が鍵を作り直すと、所有者が包み直す項�
   const row = await f.keep(owner.actor, owner.actor.id, 'Shared', 'shared value');
   await f.relations.draw(owner.actor, { subjectId: friend.actor.id, relation: 'revealer', objectId: row.id });
   const current = await f.custody.read(owner.actor, row.id);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Shared', kind: 'variable', ownerId: owner.actor.id, version: current.version,
-    content: await sealItem(encode('shared value'), [owner.keys, friend.keys], 2, { bytes: 12 }) });
+  await f.custody.put(owner.actor, { id: row.id, name: 'Shared', kind: 'item', ownerId: owner.actor.id, version: current.version,
+    content: await sealItemValue('shared value', [owner.keys, friend.keys], 2) });
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), []);
   await f.keyResets.request(friend.actor, friend.actor.id);
   await wait(f, friend.actor.id);

@@ -1,8 +1,8 @@
 // Who may do what, in the SpiceDB schema language. A relation is a recorded fact; a permission is computed from
 // relations and never recorded. Every decision asks one permission here.
 //
-// A relation reads "subject is the relation of object": a principal is the delegate of another, a friend a reader of a
-// variable. Relations name roles (nouns); permissions name actions (verbs). Whom a principal or a thing belongs to
+// A relation reads "subject is the relation of object": a principal is the delegate of another, a friend a reader of an
+// item. Relations name roles (nouns); permissions name actions (verbs). Whom a principal or a thing belongs to
 // is kept with it and read as its owner, and a principal is its own self; every other relation is a line someone
 // drew.
 
@@ -38,7 +38,7 @@ definition principal {
   permission transfer = owner->stands
 
   // Making something it will hold. A delegate makes what it may then change.
-  permission create_variable = create + use
+  permission create_item = create + use
   permission create_connection = create + use
   permission create_service = create + use
   permission create_method = create + use
@@ -46,11 +46,11 @@ definition principal {
   permission create_object = create + use
 }
 
-// What a key protects: a value, a connection to a service, or an application used to connect. It is sealed for everyone
-// who may open it: whoever uses what its owner holds, who sees, changes and removes it as the owner does, and those it is
-// shared with. Using it means opening it on one's own machine. Whom it is shared with is decided by those who act as the
-// owner.
-definition variable {
+// What a key protects: an item's hidden values, a connection to a service, or an application used to connect. It is sealed
+// for everyone who may open it: whoever uses what its owner holds, who sees, changes and removes it as the owner does, and
+// those it is shared with. Using it means opening it on one's own machine. Whom it is shared with is decided by those who
+// act as the owner.
+definition item {
   relation owner: principal
   // Sees that it is there.
   relation reader: principal

@@ -1,23 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './support.js';
+import { fixture, openItemValue, sealItemValue } from './support.js';
 import { principal } from '../server/authorization.js';
 import { AgreementNeeded } from '../server/relations.js';
 import { seal, open, encode, decode, wrap, unwrap } from '../shared/encryption.js';
-import { openItem, sealItem } from '../shared/custody.js';
+import { resealItem } from '../shared/custody.js';
 
-test('メンバーを加えると加えた人が配下の変数を包み、持ち主を変えると新しい持ち主に包み直して移す', async t => {
+test('メンバーを加えると加えた人が配下のアイテムを包み、持ち主を変えると新しい持ち主に包み直して移す', async t => {
   const f = await fixture(); t.after(f.close);
   const owner = await f.person('Owner'), member = await f.person('Member'), next = await f.person('New owner');
   const project = await f.principals.create('Project', null, owner.actor.id);
   const child = await f.principals.create('Nested project', null, project.id);
-  const row = await f.keep(owner.actor, child.id, 'Project variable', 'shared project value');
+  const row = await f.keep(owner.actor, child.id, 'Project item', 'shared project value');
   await f.relations.draw(owner.actor, { subjectId: member.actor.id, relation: 'member', objectId: project.id });
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), [{ id: row.id }]);
-  const before = await f.custody.read(owner.actor, row.id), bytes = await openItem(before.content, owner.keys.privateKey, owner.keys.publicKey);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Project variable', kind: 'variable', ownerId: child.id, version: before.version,
-    content: await sealItem(bytes, await f.custody.recipients(await f.resources.get(row.id)), 2, before.content.metadata) });
-  assert.equal(decode(await openItem((await f.custody.read(member.actor, row.id)).content, member.keys.privateKey, member.keys.publicKey)),
+  const before = await f.custody.read(owner.actor, row.id);
+  await f.custody.put(owner.actor, { id: row.id, name: 'Project item', kind: 'item', ownerId: child.id, version: before.version,
+    content: await resealItem(before.content, owner.keys, await f.custody.recipients(await f.resources.get(row.id)), 2) });
+  assert.equal(decode(await openItemValue((await f.custody.read(member.actor, row.id)).content, member.keys)),
     'shared project value');
   // Passing the project on seals what it holds, below it too, for whoever acts as it then: the new owner and the member.
   const plan = await f.principals.keySharing.plan(owner.actor, project.id, next.actor.id);
@@ -25,32 +25,31 @@ test('メンバーを加えると加えた人が配下の変数を包み、持�
   assert.deepEqual(plan.items[0]!.recipients.map(recipient => recipient.id).sort(), [member.actor.id, next.actor.id].sort());
   const sealing = async () => Object.fromEntries(await Promise.all(plan.items.map(async item => {
     const current = await f.custody.read(owner.actor, item.id);
-    return [item.id, { version: current.version, content: await sealItem(await openItem(current.content, owner.keys.privateKey,
-      owner.keys.publicKey), item.recipients, current.content.revision + 1, current.content.metadata) }];
+    return [item.id, { version: current.version, content: await resealItem(current.content, owner.keys, item.recipients, current.content.revision + 1) }];
   })));
   const transferred = await sealing();
-  await f.resources.rename(owner.actor, await f.resources.get(row.id), 'Renamed variable');
+  await f.resources.rename(owner.actor, await f.resources.get(row.id), 'Renamed item');
   const agreed = { ...owner.actor, agreedBy: next.actor.id };
   await assert.rejects(f.relations.transfer(agreed, project.id, next.actor.id, transferred), { code: 'changed' });
   await f.relations.transfer(agreed, project.id, next.actor.id, await sealing());
   for (const person of [next, member])
-    assert.equal(decode(await openItem((await f.custody.read(person.actor, row.id)).content, person.keys.privateKey, person.keys.publicKey)),
+    assert.equal(decode(await openItemValue((await f.custody.read(person.actor, row.id)).content, person.keys)),
       'shared project value');
   await assert.rejects(f.custody.read(owner.actor, row.id), { code: 'forbidden' });
 });
 
-test('変数は新しい所有者が受け取りに同意したときに、その所有者向けに包んで移す', async t => {
+test('アイテムは新しい所有者が受け取りに同意したときに、その所有者向けに包んで移す', async t => {
   const f = await fixture(); t.after(f.close);
   const owner = await f.person('Before'), next = await f.person('After');
-  const row = await f.keep(owner.actor, owner.actor.id, 'Transferred variable', 'transfer-value');
-  const content = await sealItem(encode('transfer-value'), await f.custody.ownerRecipients(next.actor.id), 2, { bytes: 14 });
-  const write = { id: row.id, name: row.name, kind: 'variable' as const, ownerId: next.actor.id, version: row.version, content };
+  const row = await f.keep(owner.actor, owner.actor.id, 'Transferred item', 'transfer-value');
+  const content = await sealItemValue('transfer-value', await f.custody.ownerRecipients(next.actor.id), 2);
+  const write = { id: row.id, name: row.name, kind: 'item' as const, ownerId: next.actor.id, version: row.version, content };
   await assert.rejects(f.custody.transfer(owner.actor, next.actor.id, write),
     (error) => error instanceof AgreementNeeded && error.to === next.actor.id);
   assert.equal((await f.resources.get(row.id)).owner_id, owner.actor.id);
   await f.custody.transfer({ ...owner.actor, agreedBy: next.actor.id }, next.actor.id, write);
   assert.equal((await f.resources.get(row.id)).owner_id, next.actor.id);
-  assert.equal(decode(await openItem((await f.custody.read(next.actor, row.id)).content, next.keys.privateKey, next.keys.publicKey)),
+  assert.equal(decode(await openItemValue((await f.custody.read(next.actor, row.id)).content, next.keys)),
     'transfer-value');
   await assert.rejects(f.custody.read(owner.actor, row.id), { code: 'forbidden' });
 });
@@ -68,7 +67,7 @@ test('機械が自分の鍵で登録し、自分のプリンシパルとして�
   assert.equal(await f.authentication.authenticate(session.token), null);
 });
 
-test('メンバーを外すとまだ包んである変数も渡さなくなり、所有者は次の値をメンバー抜きで包む', async t => {
+test('メンバーを外すとまだ包んであるアイテムも渡さなくなり、所有者は次の値をメンバー抜きで包む', async t => {
   const f = await fixture(); t.after(f.close);
   const owner = await f.person(), member = await f.person('Member');
   const project = await f.principals.create('Project', null, owner.actor.id);
@@ -79,9 +78,9 @@ test('メンバーを外すとまだ包んである変数も渡さなくなり�
   await assert.rejects(f.custody.read(member.actor, row.id), { code: 'forbidden' });
   const recipients = await f.custody.recipients(await f.resources.get(row.id));
   assert.deepEqual(recipients.map(recipient => recipient.id), [owner.actor.id]);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Credential', kind: 'variable', ownerId: project.id, version: row.version,
-    content: await sealItem(encode('next value'), recipients, 2, { bytes: 10 }) });
-  assert.equal(decode(await openItem((await f.custody.read(owner.actor, row.id)).content, owner.keys.privateKey, owner.keys.publicKey)),
+  await f.custody.put(owner.actor, { id: row.id, name: 'Credential', kind: 'item', ownerId: project.id, version: row.version,
+    content: await sealItemValue('next value', recipients, 2) });
+  assert.equal(decode(await openItemValue((await f.custody.read(owner.actor, row.id)).content, owner.keys)),
     'next value');
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), []);
 });
