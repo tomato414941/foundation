@@ -5,18 +5,19 @@ description: Use Foundation, a store of credentials and connections, SSH keys am
 
 # foundation
 
-- Foundation keeps credentials as items: variables and connections (logins to
-  services and servers, with named outputs). Each item belongs to a
-  principal, such as a machine that has signed in. Commands name items by
-  ID. IDs belong to one installation, so keep them out of repositories.
-  `foundation --help` lists every command.
+- Foundation keeps credentials as items, which hold named values that are
+  hidden or shown, and as connections (logins to services and servers, with
+  named outputs). Each belongs to a principal, such as a machine that has
+  signed in. Commands name them by ID. IDs belong to one installation, so
+  keep them out of repositories. `foundation --help` lists every command.
 - Programs never call Foundation. A program takes its credentials as any
   program would, from environment variables, files or the SSH agent, and the
   command line that runs it is wrapped with Foundation.
 - `foundation exec --inputs '[{"name": "VAR", "source": {"id": "ITEM", "output": "OUTPUT"}}]' -- COMMAND`
   runs COMMAND with VAR set to the item's value; `output` picks one of a
-  connection's outputs. With `"format": "file"`, VAR names a file that only
-  you can read and that holds the value for as long as COMMAND runs.
+  connection's outputs, or one of an item's values when it holds several.
+  With `"format": "file"`, VAR names a file that only you can read and that
+  holds the value for as long as COMMAND runs.
 - exec gives COMMAND only PATH, HOME, LANG, LC_ALL, TZ, TERM and TMPDIR
   besides the inputs, so pass anything else as `-- env NAME=VALUE COMMAND`.
   It runs COMMAND in a process group of its own and passes SIGINT and SIGTERM
