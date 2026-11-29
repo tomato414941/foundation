@@ -26,6 +26,7 @@ import { routesOperations } from './routes-operations.js';
 import { routesDevices } from './routes-devices.js';
 import { routesAccounts } from './routes-accounts.js';
 import { web } from './web.js';
+import { endpoints } from './endpoints.js';
 
 for (const [id, schema] of Object.entries({ SealedItem })) z.globalRegistry.add(schema, { id });
 
@@ -92,6 +93,7 @@ export async function buildApp(context: Context) {
   });
   app.decorateRequest('actor', null);
   app.decorateRequest('browser', '');
+  const listEndpoints = endpoints(app);
   const secure = new URL(config.origin).protocol === 'https:',
     cookieOptions = { httpOnly: true, secure, sameSite: 'lax' as const, path: '/' };
   const signIn = (reply: FastifyReply, result: SigninResult) => {
@@ -151,6 +153,8 @@ export async function buildApp(context: Context) {
     return release ?? reply.code(503).send({ error: { code: 'release_pending', message: 'The release is being verified.' } });
   });
   app.get('/api/openapi.json', { schema: { hide: true } }, () => app.swagger());
+  app.get('/api/endpoints', { schema: { hide: true } }, (_request, reply) =>
+    reply.type('text/plain; charset=utf-8').send(listEndpoints()));
   app.get('/api/session', { schema: { response: { 200: S.Session } } }, async (request) => ({
     principal: request.actor
       ? await principals.view(request.actor, await principals.get(request.actor.id))
@@ -469,6 +473,8 @@ export async function buildApp(context: Context) {
   await routesDevices(app, context);
   await routesAccounts(app, context);
   await web(app);
+  // Every route is registered by now: a route nobody described stops the server here.
+  listEndpoints();
   return app;
 }
 export type ApiApp = Awaited<ReturnType<typeof buildApp>>;
