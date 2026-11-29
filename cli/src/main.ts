@@ -23,7 +23,8 @@ import { deviceKeys, localInputs, privateClient } from './custody.js';
 import type { ItemValueInput } from '../../shared/client.js';
 import { openExportLine } from '../../shared/custody.js';
 import { RequestCreate, RequestView } from '../../shared/operations.js';
-import { awaitRequestedConnection, chooseMethod, connectionInput, connectionOutput, connectionOwner, existingConnection, flowOutput,
+import type { RequestRecordView } from '../../shared/operations.js';
+import { awaitRequestedConnection, chooseMethod, connectionInput, connectionOutput, connectionOwner, connectionResult, existingConnection,
   handedOver, ownerApplication, requestConnection } from './connections.js';
 import type { OperationResultView } from '../../shared/operation-client.js';
 import { connectionMethod } from '../../shared/connection-methods.js';
@@ -198,11 +199,11 @@ async function json(value: string | undefined, fallback: unknown = {}) {
     throw new Error('Invalid JSON. Supply JSON text, @FILE, or @-.');
   }
 }
-function seconds(value: string | undefined, fallback: number, max = 86400) {
-  if (value === undefined) return fallback;
+function timeoutSeconds(value: string | undefined) {
+  if (value === undefined) return undefined;
   const number = Number(value);
-  if (!Number.isInteger(number) || number < 1 || number > max)
-    throw new Error('Choose a time limit between 1 and ' + max + ' seconds.');
+  if (!Number.isInteger(number) || number < 1 || number > 86400)
+    throw new Error('Choose a time limit between 1 and 86400 seconds.');
   return number;
 }
 async function output(value: unknown, args: Arguments) {
@@ -340,15 +341,16 @@ async function identity(args: Arguments) {
   }));
   await output(items, args);
 }
-async function waitFor<T>(fetcher: () => Promise<T>, state: (value: T) => string, timeout: number) {
+async function waitForRequest(client: Client, request: RequestRecordView, timeout: number) {
+  const path = '/api/requests/' + request.id;
   const deadline = Date.now() + timeout * 1000;
-  while (true) {
-    const value = await fetcher();
-    if (state(value) !== 'pending') return value;
-    if (Date.now() >= deadline)
-      throw new Error('The request is still pending. Run the wait command again to continue.');
-    await delay(1500);
+  while (request.state === 'pending') {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error('The request is still pending. Check its status with foundation api GET ' + path);
+    await delay(Math.min(1500, remaining));
+    request = await client.json(path, {}, RequestView);
   }
+  return request;
 }
 async function keep(client: Client, args: Arguments, owner: string) {
   const name = Name.parse(requireArgument(args.positionals[0], 'Supply the item name.'));
@@ -431,19 +433,26 @@ async function main(argv: string[]) {
     return 0;
   }
   if (command === 'connect') {
+    const timeout = timeoutSeconds(args.values.timeout);
     // Goes on with a connection this machine makes until it is made, the service is still to be allowed after the
     // waiting time, or it fails.
     const finish = async (operations: Awaited<ReturnType<typeof operationClient>>, started: OperationResultView, wait: boolean) => {
       let progress = started;
-      const deadline = Date.now() + seconds(args.values.timeout, 600) * 1000;
+      let lastPrompt = '';
+      const deadline = Date.now() + (timeout ?? 600) * 1000;
       while (wait && 'flow' in progress && (progress.kind === 'pending' || progress.kind === 'authorize') && Date.now() < deadline) {
+        if (progress.kind === 'authorize') {
+          const prompt = 'Open ' + progress.url + ' to authorize this connection.\n' +
+            (progress.device ? 'Use the code ' + progress.device.userCode + ' if asked.\n' : '');
+          if (prompt !== lastPrompt) process.stderr.write(prompt);
+          lastPrompt = prompt;
+        }
         await delay(1000);
         progress = await operations.connections.progress(progress.flow.id);
       }
-      await output('flow' in progress ? flowOutput(progress) : 'kind' in progress && progress.kind === 'saved'
-        ? { kind: 'connected', id: progress.operationId, connectionId: progress.resource.id } : progress, args);
-      return 'flow' in progress ? ['connected'].includes(progress.kind) || !wait && progress.kind === 'authorize' ? 0 : 1
-        : 'kind' in progress && progress.kind === 'saved' ? 0 : 1;
+      const result = connectionResult(progress);
+      await output(result, args);
+      return 'kind' in result && (result.kind === 'connected' || (!wait && result.kind === 'authorize')) ? 0 : 1;
     };
     if (args.positionals[0] === 'continue') {
       // A service that gives its tokens only outside a browser: this machine exchanges and seals them. A connection a
@@ -451,6 +460,8 @@ async function main(argv: string[]) {
       const operations = await operationClient(client);
       const id = Id.parse(requireArgument(args.positionals[1], 'Supply the operation ID.'));
       const operation = await operations.get(id);
+      if (operation.name !== 'connection.connect') throw new Error('Choose an operation that connects a service.');
+      if (operation.state === 'succeeded') return finish(operations, operation, false);
       if (operation.actor.id === self) return finish(operations, await operations.continue(id), true);
       const method = (await chooseMethod(client, { methodId: z.object({ methodId: z.string() }).parse(operation.input).methodId,
         needs: [] })).method;
@@ -463,7 +474,7 @@ async function main(argv: string[]) {
     }
     if (args.positionals[0] === 'wait') {
       const request = await client.json('/api/requests/' + Id.parse(requireArgument(args.positionals[1], 'Supply a request ID.')), {}, RequestView);
-      const result = await awaitRequestedConnection(client, request, seconds(args.values.timeout, 1800));
+      const result = await awaitRequestedConnection(client, request, timeout ?? 1800);
       await output(result, args);
       return result.kind === 'connected' ? 0 : 1;
     }
@@ -517,7 +528,7 @@ async function main(argv: string[]) {
       method: chosen.method.id, outputs: connectionMethod(chosen.method).outputs, url: request.url, expiresAt: request.expiresAt,
       next: 'Give the URL to ' + (request.to?.name ?? 'the owner') + ', then run foundation connect wait ' + request.id }, args);
     if (!args.values.wait) return 0;
-    const result = await awaitRequestedConnection(client, request, seconds(args.values.timeout, 1800));
+    const result = await awaitRequestedConnection(client, request, timeout ?? 1800);
     await output(result, { ...args, values: { ...args.values, force: true } });
     return result.kind === 'connected' ? 0 : 1;
   }
@@ -591,14 +602,14 @@ async function main(argv: string[]) {
     return execute(await localInputs(client, inputs), commandArguments);
   }
   if (command === 'request-access') {
+    const timeout = timeoutSeconds(args.values.timeout) ?? 1800;
     const request = await client.json('/api/requests', { method: 'POST', body: RequestCreate.parse({
       to: args.values.to, message: args.values.message ?? hostname(),
       operation: { name: 'relation.draw', input: { subjectId: self, relation: 'delegate', objectId: '$approver' } },
     }) }, RequestView);
     await output(request, args);
     if (!args.values.wait) return 0;
-    const result = await waitFor(() => client.json('/api/requests/' + request.id, {}, RequestView), value => value.state,
-      seconds(args.values.timeout, 1800));
+    const result = await waitForRequest(client, request, timeout);
     await output(result, { ...args, values: { ...args.values, force: true } });
     return result.state === 'approved' ? 0 : 1;
   }

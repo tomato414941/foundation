@@ -552,14 +552,22 @@ test('CLIは認可を待っている間にリンクを示し、そのリンク�
 
 test('CLIで完了済みの接続を続けると、同じ接続IDを受け取る', async t => {
   const c = await cliFixture(); t.after(c.close);
-  assert.equal((await c.run(['init', '--name', 'Test machine', '--origin', c.origin])).code, 0);
-  const made = await c.run(['connect', 'cloudrift', '--field', 'token=test-token']);
+  const initialized = await c.run(['init', '--name', 'Test machine', '--origin', c.origin]);
+  assert.equal(initialized.code, 0, initialized.stderr);
+  const connect = ['connect', 'cloudrift', '--field', 'token=test-token'];
+  const invalid = await c.run([...connect, '--wait', '--timeout', '0']);
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /time limit/);
+  const made = await c.run(connect);
   assert.equal(made.code, 0, made.stderr);
   const connected = JSON.parse(made.stdout);
   assert.equal(connected.kind, 'connected');
   const again = await c.run(['connect', 'continue', connected.id]);
   assert.equal(again.code, 0, again.stderr);
   assert.deepEqual(JSON.parse(again.stdout), connected);
+  const listed = await c.run(['api', 'GET', '/api/principals/' + JSON.parse(initialized.stdout).principal.id + '/resources?kind=connection']);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout).items.map((item: { id: string }) => item.id), [connected.connectionId]);
 });
 
 test('CLIでデバイス認証を再開すると、確認先と入力用のコードを端末に表示する', async t => {
@@ -578,13 +586,14 @@ test('CLIでデバイス認証を再開すると、確認先と入力用のコ�
   } });
   assert.ok('kind' in started && started.kind === 'authorize');
   const output = join(c.directory, 'connection.json');
-  const result = await c.run(['connect', 'continue', started.flow.operationId, '--timeout', '1', '--output', output], undefined, {
+  const result = await c.run(['connect', 'continue', started.flow.operationId, '--timeout', '2', '--output', output], undefined, {
     FOUNDATION_ORIGIN: c.origin, FOUNDATION_TOKEN: owner.token, FOUNDATION_PRINCIPAL_ID: owner.actor.id,
     FOUNDATION_PRIVATE_KEYS: Buffer.from(JSON.stringify(owner.keys)).toString('base64url'),
   });
   assert.equal(result.code, 1);
   assert.equal(JSON.parse(await readFile(output, 'utf8')).userCode, userCode);
-  assert.ok(result.stderr.includes(verification) && result.stderr.includes(userCode), 'CLI must display the verification URL and user code.');
+  assert.ok(result.stderr.includes(verification), 'CLI must display the verification URL.');
+  assert.deepEqual(result.stderr.match(/[A-Z]{4}-[A-Z]{4}/g), [userCode]);
   assert.doesNotMatch(result.stderr, /private-test-code/);
 });
 

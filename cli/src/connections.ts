@@ -7,6 +7,7 @@ import { ConnectService, OperationView, RequestView } from '../../shared/operati
 import type { OperationRecordView, RequestRecordView } from '../../shared/operations.js';
 import { connectionMethod } from '../../shared/connection-methods.js';
 import type { FlowProgress } from '../../shared/connection-client.js';
+import type { OperationResultView } from '../../shared/operation-client.js';
 
 // What a connection a browser handed over has come to, and what is left to do.
 export function flowOutput(progress: FlowProgress) {
@@ -20,6 +21,15 @@ export function flowOutput(progress: FlowProgress) {
     ...(progress.kind === 'connected' ? { connectionId: progress.id } : {}),
     ...(progress.kind === 'failed' ? { error: progress.error } : {}),
   };
+}
+const savedConnection = z.object({ id: Id });
+
+export function connectionResult(progress: OperationResultView) {
+  if ('flow' in progress) return flowOutput(progress);
+  if ('kind' in progress) return { kind: 'connected' as const, id: progress.operationId, connectionId: progress.resource.id };
+  if ('name' in progress && progress.name === 'connection.connect' && progress.state === 'succeeded')
+    return { kind: 'connected' as const, id: progress.id, connectionId: savedConnection.parse(progress.result).id };
+  return progress;
 }
 type Connection = Extract<z.infer<typeof Resource>, { kind: 'connection' }>;
 const outputsOf = (method: CatalogConnectionMethod) => connectionMethod(method).outputs;
@@ -146,7 +156,7 @@ export async function awaitRequestedConnection(client: Client, request: RequestR
     if (made && ['succeeded', 'failed', 'cancelled', 'uncertain'].includes(made.state)) {
       const operation = await client.json('/api/operations/' + made.id, {}, OperationView);
       if (operation.state !== 'succeeded') return { kind: operation.state, requestId: request.id, operationId: operation.id, error: operation.error };
-      const connection = await client.json('/api/resources/' + Id.parse((operation.result as { id?: unknown } | null)?.id), {}, Resource);
+      const connection = await client.json('/api/resources/' + savedConnection.parse(operation.result).id, {}, Resource);
       if (connection.kind !== 'connection') throw new Error('The request did not make a connection.');
       return { kind: 'connected', requestId: request.id, operationId: operation.id, ...connectionOutput(connection) };
     }
