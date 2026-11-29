@@ -7,6 +7,8 @@ import { Accounts } from '../server/accounts.js';
 import { hash } from '../shared/digest.js';
 import { resealItem } from '../shared/custody.js';
 import { decode } from '../shared/encryption.js';
+import { ObjectResource } from '../shared/contracts.js';
+import { MemoryObjects } from './fakes.js';
 
 test('空のDBでは起動せず、移行コマンドで準備したDBで起動し、移行し直してもアカウントを保つ', async t => {
   const f = await fixture(); t.after(f.close);
@@ -128,4 +130,42 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
   const pending = await c.requests.get(sender.actor, asked);
   assert.deepEqual([pending.operation.name, pending.operation.input, pending.operation.inputs],
     ['item.save', { ownerId: owner.actor.id, name: 'Asked value', values: one }, []]);
+});
+
+test('移行で過去のファイル保存の結果を保ち、確認待ちのファイルも承認して保存できる', async t => {
+  const f = await fixture(); t.after(f.close);
+  const storage = new MemoryObjects();
+  const c = await createContext(f.config, { db: f.db, mailer: f.mailer, storage });
+  const sender = await f.person('Sender'), owner = await f.person('File owner');
+  const id = randomUUID(), requestId = randomUUID(), bytes = Buffer.from('kept content');
+  const input = { ownerId: owner.actor.id, name: 'kept.txt', contentType: 'text/plain' };
+  const operation = { name: 'object.create', input: { ...input, bytes: bytes.toString('base64url') }, inputs: [] };
+  const row = await c.objects.upload(owner.actor, input.ownerId, input.name, bytes, input.contentType);
+  const result = await c.resources.view(owner.actor, row);
+  const pending = await c.requests.create(sender.actor, { to: owner.actor.id,
+    operation: { ...operation, input: { ...operation.input, name: 'pending.txt' } } });
+
+  await f.db.pool.query("DELETE FROM schema_migrations WHERE name='020-upload-history'");
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at,answered_at,answered_by)
+    VALUES($1,$2,$3,$3,'approved',$4,now()+interval '1 day',now(),$3)`, [requestId, sender.actor.id, owner.actor.id,
+    await f.vault.encrypt({ creatorActor: sender.actor, operation, submission: null }, 'request:' + requestId)]);
+  await f.db.pool.query(`INSERT INTO operations(id,request_id,owner_id,actor_id,name,state,record)
+    VALUES($1,$2,$3,$3,$4,'succeeded',$5)`, [id, requestId, owner.actor.id, operation.name,
+    await f.vault.encrypt({ actor: owner.actor, input: operation.input, result,
+      proof: null, continuation: null, inFlight: false, submission: null }, 'operation:' + id)]);
+
+  await f.db.migrate(f.config);
+  await f.db.migrate(f.config);
+  const past = await c.operations.get(owner.actor, id);
+  assert.deepEqual(past.input, input);
+  assert.deepEqual(past.result, result);
+  const archived = await c.requests.get(sender.actor, requestId);
+  assert.deepEqual(archived.operation.input, input);
+  assert.deepEqual(archived.performed, { id, state: 'succeeded' });
+  assert.deepEqual(Buffer.from(await c.objects.content(owner.actor, row)), bytes);
+
+  const approved = await c.requests.approve(owner.actor, pending.id);
+  assert.equal(approved.performed?.state, 'succeeded');
+  const saved = ObjectResource.parse((await c.operations.get(owner.actor, approved.performed!.id)).result);
+  assert.deepEqual(Buffer.from(await c.objects.content(owner.actor, await c.resources.get(saved.id))), bytes);
 });
