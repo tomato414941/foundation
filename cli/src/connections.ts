@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Client } from './client.js';
+import { heldBy } from './holdings.js';
 import { CatalogEntry, Id, Name, Relation, Resource, listOf } from '../../shared/contracts.js';
 import type { CatalogConnectionMethod, CatalogService } from '../../shared/contracts.js';
 import { ConnectService, OperationView, RequestView } from '../../shared/operations.js';
@@ -77,15 +78,9 @@ export async function chooseMethod(client: Client, input: { service?: string; me
 export async function ownerApplication(client: Client, owner: string, method: CatalogConnectionMethod, named?: string) {
   if (named) return Id.parse(named);
   const apps: string[] = [];
-  let after: string | null = null;
-  do {
-    const page: { items: z.infer<typeof Resource>[]; next: string | null } = await client.json('/api/principals/' + owner + '/resources?' +
-      new URLSearchParams({ kind: 'app', limit: '200', ...(after ? { after } : {}) }), {}, listOf(Resource));
-    for (const item of page.items)
-      if (item.kind === 'app' && item.ownerId === owner && item.data.methodId === method.id && item.permissions.includes('reveal'))
-        apps.push(item.id);
-    after = page.next;
-  } while (after);
+  for await (const item of heldBy(client, owner, { kind: 'app' }))
+    if (item.kind === 'app' && item.ownerId === owner && item.data.methodId === method.id && item.permissions.includes('reveal'))
+      apps.push(item.id);
   if (apps.length > 1) throw new Error('The owner has several applications for ' + method.id + '. Choose one with --app: ' + apps.join(', '));
   return apps[0];
 }
@@ -124,14 +119,7 @@ export async function existingConnection(client: Client, input: {
     const shared = await client.json('/api/resources/shared', {}, listOf(Resource));
     return shared.items.find(matches) ?? null;
   }
-  let after: string | null = null;
-  do {
-    const page: { items: z.infer<typeof Resource>[]; next: string | null } = await client.json('/api/principals/' + owner + '/resources?' +
-      new URLSearchParams({ kind: 'connection', limit: '200', ...(after ? { after } : {}) }), {}, listOf(Resource));
-    const found = page.items.find(matches);
-    if (found) return found;
-    after = page.next;
-  } while (after);
+  for await (const item of heldBy(client, owner, { kind: 'connection' })) if (matches(item)) return item;
   return null;
 }
 export function connectionOutput(connection: Connection) {

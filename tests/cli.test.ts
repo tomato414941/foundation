@@ -423,6 +423,37 @@ test('持ち主が保存したAPIキーの接続を、委任先のCLIがコマ�
   assert.equal(used.stdout, '[redacted]');
 });
 
+test('CLIは自分と委任元が持つものをIDと名前と種類で一覧にし、名前と種類と持ち主で絞り、値は出さない', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, save } = await connectionRequester(c, { delegate: true });
+  const connection = await save('render:token', 'Render REST', { fields: { token: 'render-connection-secret' } });
+  const own = JSON.parse((await c.run(['keep', 'Machine login', '--shown', 'account=machine@example.test',
+    '--hidden', 'password=machine-secret-value'])).stdout);
+  const kept = JSON.parse((await c.run(['keep', 'Owner note', '--owner', owner.actor.id, '--stdin'], 'owner-secret-value')).stdout);
+  const listed = await c.run(['list']);
+  assert.equal(listed.code, 0, listed.stderr);
+  const [first, second, third] = JSON.parse(listed.stdout);
+  assert.deepEqual(first, { id: own.id, kind: 'item', name: 'Machine login', owner: 'Asking machine', values: ['account', 'password'] });
+  assert.deepEqual({ ...second, services: second.services.length }, { id: connection.id, kind: 'connection', name: 'Render REST',
+    owner: 'Key owner', services: 1, outputs: ['RENDER_API_KEY'], state: 'ready' });
+  assert.deepEqual(third, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
+  // One thing to a line between the brackets, and nothing a value holds.
+  assert.equal(listed.stdout.trim().split('\n').length, 5);
+  assert.doesNotMatch(listed.stdout, /secret-value|render-connection-secret|machine@example\.test/);
+  const names = async (...args: string[]) => {
+    const result = await c.run(['list', ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    return (JSON.parse(result.stdout) as Array<{ name: string }>).map(item => item.name);
+  };
+  assert.deepEqual(await names('render'), ['Render REST']);
+  assert.deepEqual(await names('--kind', 'item'), ['Machine login', 'Owner note']);
+  assert.deepEqual(await names('--owner', owner.actor.id), ['Render REST', 'Owner note']);
+  assert.deepEqual(await names('nothing of this name'), []);
+  const unknown = await c.run(['list', '--kind', 'key']);
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.stderr, /Choose a kind: item, connection/);
+});
+
 for (const [methodId, output, first, next] of [
   ['fly:token', 'FLY_API_TOKEN', 'FlyV1 fm2_initial_cli_token', 'FlyV1 fm2_updated_cli_token,fm2_discharge'],
   ['resend:api_key', 'RESEND_API_KEY', 're_initial_cli_test_key', 're_updated_cli_test_key'],

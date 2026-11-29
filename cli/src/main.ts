@@ -11,7 +11,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import packageInfo from '../package.json' with { type: 'json' };
-import { Credential, Id, Input, Name, Resource, Sealed, listOf } from '../../shared/contracts.js';
+import { Credential, Id, Input, Name, Resource, Sealed } from '../../shared/contracts.js';
 import type { ResourceView } from '../../shared/contracts.js';
 import { Session } from '../../shared/session.js';
 import { IdentityKeys, newEncryptionKey, newIdentityKeys, open as openSealed, publicPart, unbase64url, unwrap } from '../../shared/encryption.js';
@@ -31,6 +31,7 @@ import { connectionMethod } from '../../shared/connection-methods.js';
 import { withConnectionKey } from './ssh-keys.js';
 import { operationClient } from './operations.js';
 import { releaseNote } from './releases.js';
+import { heldBy, holdings } from './holdings.js';
 
 const help = `Foundation ${packageInfo.version}
 
@@ -54,6 +55,9 @@ Usage: foundation <command> [options]
   connect wait ID                      Wait for the owner to finish a requested connection
   connect continue ID                  Finish a connection this machine started, or one a browser could not
                                        finish that this machine may make
+  list [NAME] [--kind KIND] [--owner ID]
+                                       Show what this machine may read, of its own and of those it acts for:
+                                       IDs, names and kinds, never values. NAME keeps the names that contain it
   keep NAME (--file FILE | --stdin)    Save an item with one hidden value, sealed on this machine
   keep NAME [--hidden VALUE=TEXT] ... [--shown VALUE=TEXT] ...
                                        Save named values in an item: hidden ones are sealed, shown ones are
@@ -65,11 +69,14 @@ Usage: foundation <command> [options]
   exec --inputs JSON -- COMMAND ...    Give opened values to a local command
   seal                                 Seal what this machine opens for those let in since
   ssh-agent ID -- COMMAND ...          Run a command with an SSH connection's key in a temporary agent
-  api METHOD /api/PATH [--body JSON]    Call the Foundation API; everything else is done this way
+  api METHOD /api/PATH [--body JSON]    Call the Foundation API; everything else is done this way, and
+                                       foundation api GET /api/endpoints lists the paths
 
 Options:
   --owner ID             The principal that owns a new item, that connect asks (by default the
-                         one delegating to this machine), or whose items export writes
+                         one delegating to this machine), whose items export writes, or the only
+                         one whose things list shows
+  --kind KIND            The kind list shows, such as item or connection (by default every kind)
   --needs NAME           Output a requested connection must give, such as RUNPOD_API_KEY (repeatable)
   --method ID            Connection method a request asks for
   --connection ID        Connection to connect again
@@ -121,6 +128,7 @@ const options = {
   key: textOption,
   origin: textOption,
   owner: textOption,
+  kind: textOption,
   principal: textOption,
   to: textOption,
   message: textOption,
@@ -365,22 +373,9 @@ async function keep(client: Client, args: Arguments, owner: string) {
   ];
   if (!given.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
   if (new Set(given.map(value => value.name)).size !== given.length) throw new Error('Give each value of the item once.');
-  let after: string | null = null,
-    existing: Extract<ResourceView, { kind: 'item' }> | undefined;
-  do {
-    const search = new URLSearchParams({
-      kind: 'item',
-      query: name,
-      limit: '200',
-      ...(after ? { after } : {}),
-    });
-    const page = await client.json('/api/principals/' + owner + '/resources?' + search, {}, listOf(Resource));
-    existing = page.items.find(
-      (item): item is Extract<ResourceView, { kind: 'item' }> =>
-        item.kind === 'item' && item.name === name,
-    );
-    after = page.next;
-  } while (after && !existing);
+  let existing: Extract<ResourceView, { kind: 'item' }> | undefined;
+  for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
+    if (item.kind === 'item' && item.name === name) { existing = item; break; }
   // The values are sealed on this machine for everyone Foundation lists as able to open the item. What the item holds
   // and is not given again is kept, which means opening it here.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
@@ -564,6 +559,15 @@ async function main(argv: string[]) {
       }
     })(), path, !!args.values.force);
     print({ path: resolve(path), sealed });
+    return 0;
+  }
+  if (command === 'list') {
+    const found = await holdings(client, { query: args.positionals[0], kind: args.values.kind,
+      owner: args.values.owner === undefined ? undefined : owner });
+    // One thing to a line, so that the list is read and searched as it is, and is still one JSON value.
+    const body = found.length ? '[\n' + found.map(item => JSON.stringify(item)).join(',\n') + '\n]\n' : '[]\n';
+    if (args.values.output) await secureWrite(args.values.output, body, !!args.values.force);
+    else process.stdout.write(body);
     return 0;
   }
   if (command === 'keep') {
