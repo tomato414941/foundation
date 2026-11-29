@@ -26,6 +26,7 @@ export interface ProcessingDefinition {
   complete?: (actor: Actor, input: unknown, proof: JsonValue) => Promise<JsonValue>;
   resolve?: (actor: Actor, input: unknown) => Promise<Record<string, JsonValue>>;
   review?: (actor: Actor, input: Record<string, JsonValue>) => Promise<Record<string, JsonValue>>;
+  historyInput?: (input: Record<string, JsonValue>) => Record<string, JsonValue>;
   resultView?: (result: JsonValue) => JsonValue;
   continuation?: 'connection';
 }
@@ -49,13 +50,14 @@ export class DefinitionRegistry {
     options: { keyholder?: boolean; configure?: readonly string[]; secret?: (pointer: string) => boolean;
       complete?: (actor: Actor, input: z.output<T>, proof: JsonValue) => Promise<unknown>;
       resolve?: (actor: Actor, input: z.output<T>) => Promise<unknown>;
-      review?: ProcessingDefinition['review']; resultView?: ProcessingDefinition['resultView'];
+      review?: ProcessingDefinition['review']; historyInput?: ProcessingDefinition['historyInput']; resultView?: ProcessingDefinition['resultView'];
       continuation?: ProcessingDefinition['continuation'] } = {}) {
     Invocation.shape.name.parse(name);
     if (this.definitions.has(name)) throw new Error('Duplicate operation: ' + name);
     this.definitions.set(name, { name, schema, title, keyholder: options.keyholder ?? false,
       configure: options.configure ?? [], secret: options.secret ?? (() => false),
       ...(options.review ? { review: options.review } : {}),
+      ...(options.historyInput ? { historyInput: options.historyInput } : {}),
       ...(options.resultView ? { resultView: options.resultView } : {}),
       ...(options.continuation ? { continuation: options.continuation } : {}),
       execute: async (actor, input) => await execute(actor, schema.parse(input)) as JsonValue,

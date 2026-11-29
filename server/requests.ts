@@ -196,6 +196,7 @@ export class Requests {
     const approver: Actor = row.proposal ? { ...snapshot.creatorActor, agreedBy: approverId, approvalId: id }
       : { id: approverId, ...(actor.credentialId ? { credentialId: actor.credentialId } : {}), approvalId: id };
     const operation = snapshot.operation;
+    const historyInput = this.definitions.get(operation.name).historyInput?.(operation.input);
     if (Object.keys(values).some(pointer => !operation.inputs.some(field => field.pointer === pointer && !field.secret)))
       fail(400, 'unexpected_input', 'Only provide the fields this request asks for.');
     if (row.proposal && (Object.keys(values).length || Object.keys(configuration).length))
@@ -222,8 +223,9 @@ export class Requests {
           fail(409, 'already_owned', 'This device has already been taken on.');
         await connection.query('UPDATE principals SET owner_id=$2 WHERE id=$1', [row.from_id, approverId]);
       }
-      await connection.query("UPDATE requests SET state='approved',answered_at=now(),answered_by=$2,to_id=COALESCE(to_id,$2),code_hash=NULL WHERE id=$1",
-        [id, approverId]);
+      const record = historyInput ? await this.vault.encrypt({ ...snapshot, operation: { ...operation, input: historyInput } }, 'request:' + id) : null;
+      await connection.query(`UPDATE requests SET state='approved',answered_at=now(),answered_by=$2,to_id=COALESCE(to_id,$2),
+        code_hash=NULL,operation_record=COALESCE($3,operation_record) WHERE id=$1`, [id, approverId, record]);
       return this.operations.plan(connection, id, invocation, approver);
     });
     await this.audit.record(row.from_id, approverId, 'request.approve', id, {});

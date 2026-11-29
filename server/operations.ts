@@ -136,12 +136,14 @@ export class Operations {
     const call = OperationInput.parse(body), id = call.id ?? randomUUID();
     const submission = await hash({ name: call.name, input: call.input, proof: call.proof === undefined ? null : await hash(call.proof),
       continuation: call.continuation ?? null });
-    const existing = await this.db.one<OperationRow>('SELECT * FROM operations WHERE id=$1', [id]);
-    if (existing) {
-      if (existing.actor_id !== actor.id || (await this.read(existing)).submission !== submission)
+    const replay = async (row: OperationRow) => {
+      const saved = row.actor_id === actor.id ? await this.read(row) : null;
+      if (!saved || saved.submission !== submission)
         fail(409, 'operation_conflict', 'Use a new operation ID for a different operation.');
-      return this.view(existing, await this.read(existing), actor);
-    }
+      return this.view(row, saved, actor);
+    };
+    const existing = await this.db.one<OperationRow>('SELECT * FROM operations WHERE id=$1', [id]);
+    if (existing) return replay(existing);
     const { definition, invocation } = await this.definitions.prepareFor(actor, { name: call.name, input: call.input });
     if (definition.keyholder) {
       if (call.proof === undefined && !call.continuation)
@@ -151,15 +153,15 @@ export class Operations {
     } else if (call.proof !== undefined || call.continuation) fail(400, 'invalid_input', 'This operation is made by the server.');
     const snapshot: Snapshot = { actor: this.authority(actor), input: invocation.input, result: null, proof: null,
       continuation: call.continuation ?? null, inFlight: false, submission };
-    await this.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record,expires_at)
+    const created = await this.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record,expires_at)
       VALUES($1,(SELECT id FROM principals WHERE id=$2),$3,$4,'in_progress',$5,$6) ON CONFLICT(id) DO NOTHING`,
     [id, this.owner(invocation.input) ?? actor.id, actor.id, call.name, await this.vault.encrypt(snapshot, 'operation:' + id),
       call.continuation ? new Date(Date.now() + serviceStep) : null]);
-    const row = await this.row(id);
-    if (row.actor_id !== actor.id || (await this.read(row)).submission !== submission)
-      fail(409, 'operation_conflict', 'Use a new operation ID for a different operation.');
-    if (call.continuation) return this.view(row, snapshot, actor);
-    return this.locked(id, async () => this.make(await this.row(id), await this.read(await this.row(id)), call.proof));
+    if (!created.rowCount || call.continuation) return replay(await this.row(id));
+    return this.locked(id, async () => {
+      const row = await this.row(id);
+      return this.make(row, await this.read(row), call.proof);
+    });
   }
   // Makes a stopped or failed operation, or finishes one that waited on its service with what the device sealed.
   async continue(actor: Actor, id: string, proof?: JsonValue): Promise<OperationRecordView | RequestRecordView> {
@@ -262,6 +264,7 @@ export class Operations {
     }
     snapshot.inFlight = false; snapshot.continuation = null;
     snapshot.proof = proof === undefined ? null : await hash(proof);
+    snapshot.input = definition.historyInput?.(snapshot.input) ?? snapshot.input;
     await this.save(row, snapshot, 'succeeded');
     return this.view(row, snapshot, snapshot.actor);
   }
