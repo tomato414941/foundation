@@ -15,6 +15,8 @@ import { encode, newIdentityKeys, publicPart, seal, wrap } from '../shared/encry
 import { CustodyClient } from '../shared/client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { OperationClient } from '../shared/operation-client.js';
+import { RemoteFlowStore } from '../shared/operation-continuations.js';
+import { jsonResponse } from './flow-support.js';
 
 async function cliFixture(environmentOverrides: Record<string, string> = {}, bundleDirectory = resolve('cli/dist')) {
   const reserved = createServer();
@@ -196,6 +198,32 @@ test('CLIは保存した複数の身元から既定の身元を切り替え、�
   const unknown = await c.run(['status', '--principal', randomUUID()]);
   assert.notEqual(unknown.code, 0);
   assert.match(unknown.stderr, /No saved identity has principal/);
+});
+
+test('CLIで委任の承認待ちが時間切れになっても、案内されたコマンドで同じ依頼を確認できる', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  assert.equal((await c.run(['init', '--name', 'Requesting machine', '--origin', c.origin])).code, 0);
+  const waiting = await c.run(['request-access', '--wait', '--timeout', '1']);
+  assert.equal(waiting.code, 1);
+  const request = JSON.parse(waiting.stdout);
+  const command = waiting.stderr.match(/foundation (api GET \/api\/requests\/[\da-f-]+)/)?.[1];
+  assert.equal(command, 'api GET /api/requests/' + request.id);
+  const checked = await c.run(command.split(' '));
+  assert.equal(checked.code, 0, checked.stderr);
+  assert.equal(JSON.parse(checked.stdout).state, 'pending');
+});
+
+test('CLIは待ち時間の指定を直して送った一件の委任依頼を受け付ける', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  assert.equal((await c.run(['init', '--name', 'Requesting machine', '--origin', c.origin])).code, 0);
+  const invalid = await c.run(['request-access', '--wait', '--timeout', '0']);
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /time limit/);
+  const sent = await c.run(['request-access']);
+  assert.equal(sent.code, 0, sent.stderr);
+  const listed = await c.run(['api', 'GET', '/api/requests']);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout).items.map((item: { id: string }) => item.id), [JSON.parse(sent.stdout).id]);
 });
 
 test('CLIの確認コードを承認し、同じAPIから所有者のリソースを利用する', async (t) => {
@@ -504,6 +532,61 @@ const authorizeAt = (stdout: string) => {
   const shown = JSON.parse(stdout), url = new URL(shown.authorizationUrl);
   return { kind: shown.kind, id: shown.id, at: url.origin + url.pathname, clientId: url.searchParams.get('client_id') };
 };
+
+test('CLIは認可を待っている間にリンクを示し、そのリンクへの返事を受け取る', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, operations } = await connectionRequester(c, { delegate: true });
+  await githubApplication(operations, owner.actor.id);
+  const link = /https:\/\/github\.com\/login\/oauth\/authorize\?\S+/;
+  const waiting = c.start(['connect', 'github', '--method', 'github:oauth', '--wait', '--timeout', '5'], link);
+  const prompt = await Promise.race([waiting.shown, waiting.finished.then(() => assert.fail('CLI exited before showing the authorization link.'))]);
+  const state = new URL(prompt.match(link)![0]).searchParams.get('state');
+  assert.ok(state);
+  const reply = await c.app.inject('/oauth/callback?' + new URLSearchParams({ state, error: 'access_denied' }));
+  assert.equal(reply.statusCode, 302);
+  const result = await waiting.finished;
+  assert.equal(JSON.parse(result.stdout).kind, 'cancelled');
+  assert.equal(result.code, 1);
+  assert.equal(result.stderr.match(new RegExp(link, 'g'))?.length, 1);
+});
+
+test('CLIで完了済みの接続を続けると、同じ接続IDを受け取る', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  assert.equal((await c.run(['init', '--name', 'Test machine', '--origin', c.origin])).code, 0);
+  const made = await c.run(['connect', 'cloudrift', '--field', 'token=test-token']);
+  assert.equal(made.code, 0, made.stderr);
+  const connected = JSON.parse(made.stdout);
+  assert.equal(connected.kind, 'connected');
+  const again = await c.run(['connect', 'continue', connected.id]);
+  assert.equal(again.code, 0, again.stderr);
+  assert.deepEqual(JSON.parse(again.stdout), connected);
+});
+
+test('CLIでデバイス認証を再開すると、確認先と入力用のコードを端末に表示する', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, custody, operations } = await connectionRequester(c);
+  const app = await operations.perform({ name: 'app.save', input: { ownerId: owner.actor.id, name: 'Device login',
+    methodId: 'github:device', clientId: 'device-test' } });
+  assert.ok('kind' in app && app.kind === 'saved');
+  const verification = 'https://github.com/login/device', userCode = 'WXYZ-ABCD';
+  const provider = { async send() {
+    return jsonResponse({ verification_uri: verification, user_code: userCode, device_code: 'private-test-code', interval: 300, expires_in: 900 });
+  } };
+  const client = new OperationClient(custody, new ConnectionClient(custody, new RemoteFlowStore(custody), provider, 'cli'));
+  const started = await client.perform({ name: 'connection.connect', input: {
+    ownerId: owner.actor.id, methodId: 'github:device', appId: app.resource.id,
+  } });
+  assert.ok('kind' in started && started.kind === 'authorize');
+  const output = join(c.directory, 'connection.json');
+  const result = await c.run(['connect', 'continue', started.flow.operationId, '--timeout', '1', '--output', output], undefined, {
+    FOUNDATION_ORIGIN: c.origin, FOUNDATION_TOKEN: owner.token, FOUNDATION_PRINCIPAL_ID: owner.actor.id,
+    FOUNDATION_PRIVATE_KEYS: Buffer.from(JSON.stringify(owner.keys)).toString('base64url'),
+  });
+  assert.equal(result.code, 1);
+  assert.equal(JSON.parse(await readFile(output, 'utf8')).userCode, userCode);
+  assert.ok(result.stderr.includes(verification) && result.stderr.includes(userCode), 'CLI must display the verification URL and user code.');
+  assert.doesNotMatch(result.stderr, /private-test-code/);
+});
 
 test('委任先のCLIは、持ち主のアプリでGitHubの認可を自分で始め、持ち主に依頼を送らず、持ち主の項目にできることを表示する', async t => {
   const c = await cliFixture(); t.after(c.close);
