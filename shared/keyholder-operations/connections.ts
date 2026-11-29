@@ -2,7 +2,7 @@ import { AppSave, ConnectService } from '../operations.js';
 import { ApplicationMetadata, CatalogMethod, Id, Resource, listOf } from '../contracts.js';
 import type { JsonValue } from '../contracts.js';
 import { canonical } from '../digest.js';
-import { AppMaterial, connectionLabels, connectionMetadata, requiresApp, sealedConnection } from '../connections.js';
+import { AppMaterial, connectionLabels, connectionMetadata, keepsFields, requiresApp, sealedConnection } from '../connections.js';
 import { suppliedConnectionFields, visibleConnectionFields } from '../connection-fields.js';
 import { encode } from '../encryption.js';
 import { catalogDefinition, connectionMethod, selectScopes } from '../connection-methods.js';
@@ -88,13 +88,16 @@ class ConnectionOperations {
       const state = registrationMaterial({ methodId: connection.methodId, method, appId: appId ?? null, app,
         fields: suppliedConnectionFields(connectionMethod(method).fields, connection.fields ?? {}, material.fields ?? {}),
         scopes: method.kind === 'oauth' ? selectScopes(method.config.scopes, connection.scopes) : [], aws: material.aws }, old);
-      const resource = await this.client.custody.saveConnection({ id: connection.connectionId ?? crypto.randomUUID(),
-        ownerId: connection.ownerId }, connection.name ?? method.name, sealedConnection(state), await connectionMetadata(state),
-        { previous, labels: connectionLabels(state),
-          commit: async write => {
-            const made = await this.client.commit(plan, write as unknown as JsonValue);
-            return this.client.custody.api.json('/api/resources/' + Id.parse((made.result as { id?: unknown } | null)?.id), {}, Resource);
-          } });
+      const target = { id: connection.connectionId ?? crypto.randomUUID(), ownerId: connection.ownerId };
+      const commit = async (write: unknown) => {
+        const made = await this.client.commit(plan, write as JsonValue);
+        return this.client.custody.api.json('/api/resources/' + Id.parse((made.result as { id?: unknown } | null)?.id), {}, Resource);
+      };
+      // What is entered for the method is the item's values; tokens Foundation keeps for it are its one hidden value.
+      const resource = keepsFields(method)
+        ? await this.client.custody.saveFields(target, connection.name ?? method.name, state, { previous, commit })
+        : await this.client.custody.saveConnection(target, connection.name ?? method.name, sealedConnection(state),
+          await connectionMetadata(state), { previous, labels: connectionLabels(state), commit });
       // The users approved with it were let in as it was saved: this device seals it for them now.
       if (connection.users?.length) await this.client.custody.reprotectPending();
       return { kind: 'saved', resource, operationId: id };

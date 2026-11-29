@@ -237,6 +237,28 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   }
 });
 
+test('移行のあと、サービスに届くアイテムは同じ名前を持て、値だけのアイテムの名前は持ち主ごとに1つに保ち、アプリと同じ名前のアイテムも保つ', async t => {
+  const f = await fixture(); t.after(f.close);
+  const owner = await f.person('Owner');
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='022-names';
+    DROP INDEX resources_name;
+    CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data ? 'application'))
+      WHERE NOT data ? 'connection'`);
+  const plain = { values: [{ name: 'value', hidden: true, bytes: 0 }] };
+  const application = { values: [{ name: 'application', hidden: true, bytes: 0 }],
+    application: { methodId: 'provider:oauth', clientId: 'client-1', generation: randomUUID() } };
+  await f.resources.insert(owner.actor.id, 'item', 'Client', plain);
+  await f.resources.insert(owner.actor.id, 'item', 'Client', application);
+  await f.db.migrate(f.config);
+  await f.db.migrate(f.config);
+  const entered = { values: [{ name: 'token', hidden: true, bytes: 0 }], method: 'openai:api_key' };
+  await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
+  await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
+  await f.resources.insert(owner.actor.id, 'item', 'OpenAI', plain);
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'OpenAI', plain), { code: '23505' });
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', application), { code: '23505' });
+});
+
 test('移行で過去のファイル保存の結果を保ち、確認待ちのファイルも承認して保存できる', async t => {
   const f = await fixture(); t.after(f.close);
   const storage = new MemoryObjects();

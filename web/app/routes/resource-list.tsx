@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useSearchParams, useParams } from 'react-router';
-import { Link2, Plus, Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Notice } from '../components';
@@ -35,22 +35,12 @@ export default function ResourceList() {
       actions={
         available &&
         principal.createKinds.includes(resourceKind(section)) && (
-          <>
-            {section === 'items' && (
-              <Button asChild variant="outline">
-                <Link to="new?as=connection">
-                  <Link2 className="size-4" />
-                  {t('connect')}
-                </Link>
-              </Button>
-            )}
-            <Button asChild>
-              <Link to="new">
-                <Plus className="size-4" />
-                {t(section === 'storage' ? 'upload' : 'create')}
-              </Link>
-            </Button>
-          </>
+          <Button asChild>
+            <Link to="new">
+              <Plus className="size-4" />
+              {t(section === 'storage' ? 'upload' : 'create')}
+            </Link>
+          </Button>
         )
       }
     >

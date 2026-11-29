@@ -43,13 +43,17 @@ export async function openInputs(custody: CustodyClient, connections: Connection
   return processInputs(inputs, async source => {
     const found = sources.get(source.id)!, kept = ItemData.parse(found.content.metadata);
     if (kept.application) throw new Error('Choose an item or a connection. An application is used through its connections.');
-    if (!kept.connection) {
+    const own = async () => {
       const value = await custody.itemValue(found.content, source.output);
       return { value: value.bytes, shown: !value.hidden };
-    }
+    };
+    if (!kept.connection && !kept.method) return own();
+    // What the item's method makes of its values is given under the method's outputs, and a value under its own name.
     if (!outputs.has(source.id)) outputs.set(source.id, connections.outputs(source.id, sources, new AbortController().signal));
     const { values, files } = await outputs.get(source.id)!;
-    if (!source.output || !Object.hasOwn(values, source.output)) throw new Error('Choose an available connection output.');
-    return { value: encode(values[source.output]!), file: files.includes(source.output) };
+    if (source.output && Object.hasOwn(values, source.output))
+      return { value: encode(values[source.output]!), file: files.includes(source.output) };
+    if (kept.method && kept.values.some(value => value.name === source.output)) return own();
+    throw new Error('Choose an available connection output.');
   });
 }

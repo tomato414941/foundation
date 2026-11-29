@@ -55,8 +55,9 @@ test('サービスへアクセスできない端末でも入力式の認証情�
     else if (method.kind === 'oauth') {
       const application = await custody.application((await custody.read(material.appId!)).content);
       assert.equal(application.clientId, 'application-id'); assert.equal(application.clientSecret, 'private-application-secret');
+    // A field entered empty is not kept: the connection reads it as not entered.
     } else for (const field of definitions.filter(field => activeConnectionField(field, fields)))
-      assert.equal(material.fields![field.name], fields[field.name]);
+      assert.equal(material.fields![field.name] ?? '', fields[field.name]);
     const completed = await custody.api.json('/api/operations/' + saved.operationId, {}, OperationView);
     assert.equal(completed.state, 'succeeded');
     const encrypted = await custody.read(saved.resource.id);

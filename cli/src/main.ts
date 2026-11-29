@@ -59,9 +59,10 @@ Usage: foundation <command> [options]
                                        Show what this machine may read, of its own and of those it acts for:
                                        IDs, names and kinds, never values. NAME keeps the names that contain it
   keep NAME (--file FILE | --stdin)    Save an item with one hidden value, sealed on this machine
-  keep NAME [--hidden VALUE=TEXT] ... [--shown VALUE=TEXT] ...
+  keep NAME [--hidden VALUE=TEXT] ... [--shown VALUE=TEXT] ... [--method ID]
                                        Save named values in an item: hidden ones are sealed, shown ones are
-                                       read with the item. Values the item has and you do not name are kept
+                                       read with the item. Values the item has and you do not name are kept.
+                                       --method names the method of a service the values are used with
   read ID [--value NAME] [--output FILE]
                                        Open a value of an item you may open
   export --output FILE [--owner ID]    Write everything a principal keeps to a file, with the values this
@@ -78,7 +79,7 @@ Options:
                          one whose things list shows
   --kind KIND            The kind list shows, such as item or method (by default every kind)
   --needs NAME           Output a requested connection must give, such as RUNPOD_API_KEY (repeatable)
-  --method ID            Connection method a request asks for
+  --method ID            Connection method a request asks for, or the one an item's values are used with
   --connection ID        Connection to connect again
   --scope NAME           Service permission a connection asks for (repeatable; by default those it has)
   --app ID               Application a new connection is authorized through, when the owner has several
@@ -371,12 +372,15 @@ async function keep(client: Client, args: Arguments, owner: string) {
     ...(await namedValues(args.values.hidden ?? [], '--hidden')).map(([value, text]) => ({ name: value, hidden: true as const,
       bytes: new TextEncoder().encode(text) })),
   ];
-  if (!given.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
+  if (!given.length && !args.values.method) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
   if (new Set(given.map(value => value.name)).size !== given.length) throw new Error('Give each value of the item once.');
-  // The values go into the item of that name, which is not one that holds a connection or is an application.
+  // The values go into the item of that name that keeps values: not one that is an application, or holds a connection
+  // whose tokens Foundation keeps.
   let existing: ItemView | undefined;
   for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
-    if (item.kind === 'item' && item.name === name && !item.data.connection && !item.data.application) { existing = item; break; }
+    if (item.kind === 'item' && item.name === name && !item.data.application && (item.data.method || !item.data.connection)) {
+      existing = item; break;
+    }
   // The values are sealed on this machine for everyone Foundation lists as able to open the item. What the item holds
   // and is not given again is kept, which means opening it here.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
@@ -391,8 +395,11 @@ async function keep(client: Client, args: Arguments, owner: string) {
       ?? (value.hidden ? opened.find(entry => entry.name === value.name)! : value)),
     ...given.filter(value => !held.some(entry => entry.name === value.name)),
   ];
+  if (!values.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
+  // The method the item's values are used with stays with it, unless another is named: its fields are the values of
+  // those names, and it says what a command is given of them.
   await output(await custody.saveItem({ id: existing?.id ?? randomUUID(), ownerId: owner }, name, values,
-    { previous }), args);
+    { previous, method: args.values.method ?? existing?.data.method }), args);
 }
 
 async function main(argv: string[]) {
@@ -579,14 +586,16 @@ async function main(argv: string[]) {
     const id = Id.parse(requireArgument(args.positionals[0], 'Supply the item ID.'));
     const { custody } = await privateClient(client), saved = await custody.read(id);
     const kept = ItemData.parse(saved.content.metadata);
-    if (kept.connection || kept.application) throw new Error('Choose an item of values. A connection is used with exec.');
+    if (kept.connection || kept.application) throw new Error('Choose an item of values. Tokens kept for a connection are used with exec.');
     const { bytes } = await custody.itemValue(saved.content, args.values.value);
     if (args.values.output) await secureWrite(args.values.output, bytes, !!args.values.force);
     else process.stdout.write(bytes);
     return 0;
   }
   if (command === 'seal') {
-    const result = await (await privateClient(client)).custody.reprotectPending();
+    const { custody } = await privateClient(client), result = await custody.reprotectPending();
+    // What this machine entered for a method, kept as one document before, is kept as the values of its item.
+    await custody.keepEnteredAsValues();
     await output(result, args);
     return result.failed.length ? 1 : 0;
   }

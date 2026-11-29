@@ -5,7 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { z } from 'zod';
 import { flowFixture, jsonResponse } from './flow-support.js';
 import { encode } from '../shared/encryption.js';
-import { Resource, itemStandings, standingOf } from '../shared/contracts.js';
+import { ItemData, Resource, itemStandings, standingOf } from '../shared/contracts.js';
 import { OperationClient } from '../shared/operation-client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
@@ -26,17 +26,22 @@ const ways = {
     { name: 'item.save', input: { ownerId: f.owner.actor.id, name, values: [{ name: 'value', hidden: true }] } },
     { values: [{ name: 'value', value: encode('the same value') }] }))) },
   // A private key entered for a connection to a server over SSH.
-  ssh: { standing: 'connection', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
+  ssh: { standing: 'values', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
     fields: { host: 'server.example.test', user: 'deploy',
       privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----\n' } })).id) },
   // An API key entered for a connection.
-  connection: { standing: 'connection', deposit: async (f: Flow, name: string) =>
+  connection: { standing: 'values', deposit: async (f: Flow, name: string) =>
     item(f, (await f.saveConnection({ methodId: 'cloudrift:api_key', name, fields: { token: 'the-same-token' } })).id) },
   // An API key entered for a connection through a connection method of the name given.
-  method: { standing: 'connection', deposit: async (f: Flow, name: string) => {
+  method: { standing: 'values', deposit: async (f: Flow, name: string) => {
     const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
       body: { kind: 'method', name, definition: await f.method('cloudrift:api_key') } }, Resource);
     return item(f, (await f.saveConnection({ methodId: method.id, fields: { token: 'the-same-token' } })).id);
+  } },
+  // A connection whose tokens Foundation obtains with an application's credentials, and keeps.
+  tokens: { standing: 'connection', deposit: async (f: Flow, name: string) => {
+    const application = await f.saveApp('shopify:client_credentials', 'Application', { shop: 'example' });
+    return item(f, (await f.saveConnection({ methodId: 'shopify:client_credentials', name, appId: application.id })).id);
   } },
   // An application's client secret.
   app: { standing: 'application', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
@@ -48,7 +53,7 @@ type Standing = (typeof itemStandings)[number];
 type Opened = { standing: Standing; content: Uint8Array };
 // A way of making each thing an item is to a service, which seals differently: a new one does not compile until a way is
 // given above.
-const madeBy: Record<Standing, Way> = { values: 'item', connection: 'connection', application: 'app' };
+const madeBy: Record<Standing, Way> = { values: 'item', connection: 'tokens', application: 'app' };
 
 function saved(result: unknown) {
   const resource = (result as { kind?: string; resource?: { id: string } }).resource;
@@ -59,8 +64,11 @@ function saved(result: unknown) {
 async function item(f: Flow, id: string): Promise<Opened> {
   const resource = await f.client.api.json('/api/resources/' + id, {}, Resource);
   if (resource.kind !== 'item') throw new Error('Expected an item.');
-  const { content } = await f.client.read(id), standing = standingOf(resource.data);
-  return { standing, content: standing === 'values' ? (await f.client.itemValue(content)).bytes : await f.client.value(content, standing) };
+  const { content } = await f.client.read(id), standing = standingOf(ItemData.parse(content.metadata));
+  // Everything it seals, each hidden value after the other.
+  const opened = [];
+  for (const { name } of content.values) opened.push(Buffer.from(name + '='), Buffer.from(await f.client.value(content, name)));
+  return { standing, content: Buffer.concat(opened) };
 }
 // Deposits in a database of its own, with the randomness the client draws fixed, so that two deposits differ only in
 // the name. Ids drawn this way repeat between the two deposits, which is why they never share a database. Every request

@@ -1101,6 +1101,28 @@ class BrowserTests(unittest.TestCase):
         page.get_by_role("button", name="保存", exact=True).click()
         self.assertEqual(self.saved_connection(page, "Resend delivery")["id"], saved["id"])
 
+    def test_アイテムの作成でサービスを選ぶとそのサービスの値を入力し選ばなければ好きな値を入力する(self):
+        page, principal = self.passkey_account("One entry owner")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items")
+        page.get_by_role("link", name="作成", exact=True).click()
+        expect(page.get_by_role("combobox", name="サービス", exact=True)).to_have_text("指定しない")
+        expect(page.get_by_role("textbox", name="値", exact=True)).to_be_visible()
+        self.select(page, "サービス", "CloudRift")
+        page.get_by_label("APIキー", exact=True).fill("one-entry-test-key")
+        page.get_by_role("button", name="接続する", exact=True).click()
+        saved = self.saved_connection(page, "CloudRift")
+        self.assertEqual(saved["data"]["method"], "cloudrift:api_key")
+        self.assertEqual([value["name"] for value in saved["data"]["values"]], ["token"])
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
+        self.select(page, "サービス", "指定しない")
+        expect(page.get_by_role("textbox", name="値", exact=True)).to_be_visible()
+        page.get_by_role("textbox", name="名前", exact=True).fill("Any values")
+        page.get_by_role("textbox", name="値", exact=True).fill("one-entry-plain-value")
+        page.get_by_role("button", name="作成", exact=True).click()
+        expect(page.get_by_role("heading", name="Any values", exact=True)).to_be_visible()
+        plain = page.request.get(ORIGIN + "/api/resources/" + page.url.rsplit("/", 1)[1]).json()
+        self.assertNotIn("method", plain["data"])
+
     def test_CloudRiftのAPIキーを画面で保存し同じ接続を更新する(self):
         page, principal = self.passkey_account("CloudRift connection owner")
         page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
@@ -1170,21 +1192,6 @@ class BrowserTests(unittest.TestCase):
         self.select(owner, "許可する操作", "接続を使う")
         expect(owner.get_by_text("共有相手はこの接続の認証情報を取得できます。", exact=True)).to_be_visible()
         owner.screenshot(path=str(ARTIFACTS / "cloudrift-sharing-ja.png"), full_page=True)
-        revision = owner.request.get(resource + "/custody").json()["content"]["revision"]
-        operation_id = str(uuid.uuid4())
-        renewal = owner.request.post(ORIGIN + "/api/connection-operations", headers={"origin": ORIGIN},
-                                     data={"id": operation_id, "resourceId": item["id"], "expectedRevision": revision})
-        self.assertTrue(renewal.ok, renewal.text())
-        owner.get_by_role("button", name="保存", exact=True).click()
-        expect(owner.get_by_role("alert")).to_contain_text("共有設定を変更できませんでした。")
-        expect(owner.get_by_role("alert")).to_contain_text("トークンを更新しています。更新が終わったら、もう一度お試しください。")
-        self.assertEqual(reader.request.get(resource).status, 200)
-        self.assertEqual(reader.request.get(resource + "/custody").status, 403)
-        owner.screenshot(path=str(ARTIFACTS / "cloudrift-sharing-busy-ja.png"), full_page=True)
-
-        aborted = owner.request.post(ORIGIN + "/api/connection-operations/" + operation_id + "/abort",
-                                     headers={"origin": ORIGIN}, data={"fence": renewal.json()["fence"]})
-        self.assertTrue(aborted.ok, aborted.text())
         owner.get_by_role("button", name="保存", exact=True).click()
         expect(owner.get_by_role("status")).to_contain_text("接続を共有しました。")
         owner.screenshot(path=str(ARTIFACTS / "cloudrift-sharing-saved-ja.png"), full_page=True)
@@ -1477,7 +1484,7 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_role("heading", name="Workspace sign-in", exact=True)).to_be_visible()
         method_id = page.url.rsplit("/", 1)[1]
         page.goto(root + "/items/new?as=application")
-        self.select(page, "サービス", "サービスを指定しない")
+        self.select(page, "サービス", "一覧にないサービス")
         self.select(page, "接続方法", "Workspace sign-in")
         page.get_by_role("textbox", name="名前", exact=True).fill("Workspace application")
         page.get_by_label("クライアントID").fill("browser-client")

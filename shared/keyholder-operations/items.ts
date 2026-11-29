@@ -1,5 +1,5 @@
 import { ItemSave } from '../operations.js';
-import { Resource } from '../contracts.js';
+import { ItemData, Resource } from '../contracts.js';
 import type { JsonValue } from '../contracts.js';
 import type { ItemValueInput } from '../client.js';
 import { encode } from '../encryption.js';
@@ -22,8 +22,10 @@ export function itemOperation(client: KeyholderClient): KeyholderOperation {
       try { return { name, hidden, text: typeof value === 'string' ? value : text(value) }; }
       catch { throw new Error('Show only a value that is text: ' + name + '.'); }
     });
+    // The method an item's values are used with stays with it.
+    const method = previous ? ItemData.parse(previous.content.metadata).method : undefined;
     const resource = await client.custody.saveItem({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId },
-      destination.name, values, { previous,
+      destination.name, values, { previous, method,
       commit: async write => Resource.parse((await client.commit(plan, write as unknown as JsonValue)).result) });
     return { kind: 'saved' as const, resource, operationId: plan.id };
   } };

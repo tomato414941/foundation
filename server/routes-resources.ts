@@ -3,7 +3,7 @@ import type { ApiApp } from './app.js';
 import { actor } from './app.js';
 import type { Context } from './context.js';
 import { fail } from './errors.js';
-import { connectionOf } from './resources.js';
+import { serviceMethod } from './resources.js';
 import * as C from '../shared/contracts.js';
 
 export async function routesResources(app: ApiApp, context: Context) {
@@ -28,10 +28,10 @@ export async function routesResources(app: ApiApp, context: Context) {
     async (request) => {
       const row = await resources.get(request.params.id);
       await authorization.requireResource(actor(request), row, 'read');
-      const held = connectionOf(row);
-      if (!held) fail(400, 'wrong_kind', 'Choose a connection.');
+      const id = serviceMethod(row);
+      if (!id) fail(400, 'wrong_kind', 'Choose a connection.');
       // Whoever may read a connection reads the method it names, as its readers do before they use it.
-      const id = String(held.methodId), method = await catalog.connectionMethod(id);
+      const method = await catalog.connectionMethod(id);
       if (!method) fail(404, 'not_found', 'The connection method was not found.');
       return catalog.methodView(id, method);
     },

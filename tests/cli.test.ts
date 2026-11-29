@@ -436,7 +436,7 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   assert.deepEqual(first, { id: own.id, kind: 'item', name: 'Machine login', owner: 'Asking machine', values: ['account', 'password'] });
   assert.deepEqual(second, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
   assert.deepEqual({ ...third, services: third.services.length }, { id: connection.id, kind: 'item', name: 'Render REST',
-    owner: 'Key owner', services: 1, outputs: ['RENDER_API_KEY'], state: 'ready' });
+    owner: 'Key owner', values: ['token'], services: 1, outputs: ['RENDER_API_KEY'], state: 'ready' });
   // One thing to a line between the brackets, and nothing a value holds.
   assert.equal(listed.stdout.trim().split('\n').length, 5);
   assert.doesNotMatch(listed.stdout, /secret-value|render-connection-secret|machine@example\.test/);
@@ -453,6 +453,23 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   const unknown = await c.run(['list', '--kind', 'key']);
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /Choose a kind: item, service/);
+  // What was entered for a service is kept and read as the values of any item, and stays what its method gives.
+  const changed = await c.run(['keep', 'Render REST', '--owner', owner.actor.id, '--hidden', 'token=render-changed-secret']);
+  assert.equal(changed.code, 0, changed.stderr);
+  assert.deepEqual([JSON.parse(changed.stdout).id, JSON.parse(changed.stdout).data.method], [connection.id, 'render:token']);
+  assert.equal((await c.run(['read', connection.id, '--value', 'token'])).stdout, 'render-changed-secret');
+  const used = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: connection.id, output: 'RENDER_API_KEY' } }]),
+    '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
+  assert.deepEqual([used.code, used.stdout], [0, '21']);
+  // Values kept without a service are used with a method of one once the item names it.
+  const plain = JSON.parse((await c.run(['keep', 'Render second', '--hidden', 'token=render-plain-secret'])).stdout);
+  assert.equal(plain.data.method, undefined);
+  const named = await c.run(['keep', 'Render second', '--method', 'render:token']);
+  assert.equal(named.code, 0, named.stderr);
+  assert.deepEqual([JSON.parse(named.stdout).id, JSON.parse(named.stdout).data.connection.outputs], [plain.id, ['RENDER_API_KEY']]);
+  const given = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: plain.id, output: 'RENDER_API_KEY' } }]),
+    '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
+  assert.deepEqual([given.code, given.stdout], [0, '19']);
 });
 
 for (const [methodId, output, first, next] of [

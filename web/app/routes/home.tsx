@@ -25,7 +25,7 @@ export default function Home() {
       actions={
         principal.createKinds.includes('item') ? (
           <Button variant="default" asChild>
-            <Link to={prefix + '/items/new?as=connection'}>{t('connect')}</Link>
+            <Link to={prefix + '/items/new'}>{t('create')}</Link>
           </Button>
         ) : null
       }

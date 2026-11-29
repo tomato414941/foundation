@@ -3,7 +3,7 @@ import { SelectItem } from './components/ui/select';
 import { CheckboxField, InputField, TextareaField, SelectField } from './form-fields';
 import { Notice } from './components';
 import { useState } from 'react';
-import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from 'react-router';
+import { Form, Link, redirect, useActionData, useLoaderData, useNavigate, useNavigation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { LoaderFunctionArgs, ActionFunctionArgs } from 'react-router';
 import { CatalogEntry, CatalogMethod, Resource, applicationOf, connectionOf, listOf } from '../../shared/contracts';
@@ -57,7 +57,8 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     connections,
     shared,
   ] = await Promise.all([
-    ['connection', 'app'].includes(kind)
+    // A new item may be for a service: its form offers the services there are.
+    ['connection', 'app'].includes(kind) || kind === 'item' && !resource
       ? api('/catalog', { signal: request.signal }, listOf(CatalogEntry))
       : null,
     kind === 'connection' ? ownedItems('application') : null,
@@ -213,12 +214,17 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
     return redirect(resourcePath(result));
   });
 }
+// The form starts over when what it makes or the service it is for changes, as when a service is chosen for a new item.
 export default function ResourceForm() {
+  const data = useLoaderData<typeof formLoader>();
+  return <FormPage key={[data.kind, data.serviceId, data.methodId, data.resource?.id].join(':')} />;
+}
+function FormPage() {
   const data = useLoaderData<typeof formLoader>();
   const result = useActionData<typeof formAction>();
   const { principal, session: sessionData } = useWorkspace();
   const { t } = useTranslation();
-  const navigation = useNavigation();
+  const navigation = useNavigation(), navigate = useNavigate();
   const existing = data.resource;
   const back = existing
     ? resourcePath(existing)
@@ -333,6 +339,15 @@ export default function ResourceForm() {
             <input type="hidden" name="connectionId" value={existing.id} />
           )}
             <>
+              {data.kind === 'item' && !existing && (
+                <SelectField label={t('service')} value="values" onValueChange={(value) => {
+                  if (value !== 'values') navigate('?as=connection' + (value === 'none' ? '' : '&service=' + encodeURIComponent(value)));
+                }}>
+                  <SelectItem value="values">{t('anyValues')}</SelectItem>
+                  <SelectItem value="none">{t('noService')}</SelectItem>
+                  {data.catalog.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+                </SelectField>
+              )}
               {nameField}
               {data.kind === 'item' && (
                 <Panel title={t('values')}>
@@ -387,6 +402,8 @@ export default function ResourceForm() {
                     value={serviceId || 'none'}
                     disabled={!!existing && !(held && !held.services.length)}
                     onValueChange={(value) => {
+                      // Without a service, the item keeps the values entered for it as they are.
+                      if (value === 'values') return void navigate(`/p/${principal.id}/items/new`);
                       const selectedId = value === 'none' ? '' : value;
                       setServiceId(selectedId);
                       const next = data.catalog.find((item) => item.id === selectedId);
@@ -396,6 +413,7 @@ export default function ResourceForm() {
                       setMethodId(preferred(offered(next, nextTarget?.id))?.id ?? '');
                     }}
                   >
+                    {data.kind === 'connection' && !existing && <SelectItem value="values">{t('anyValues')}</SelectItem>}
                     <SelectItem value="none">{t('noService')}</SelectItem>
                     {data.catalog
                       .filter(

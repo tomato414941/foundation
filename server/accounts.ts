@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from './authorization.js';
 import { principal } from './authorization.js';
 import type { Context } from './context.js';
-import { connectionOf } from './resources.js';
+import { serviceMethod } from './resources.js';
 import type { ResourceRow } from './resources.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import { fail } from './errors.js';
@@ -72,7 +72,7 @@ export class Accounts {
     const children = await c.db.one('SELECT 1 FROM principals WHERE owner_id=$1 LIMIT 1', [id]);
     if (children) fail(409, 'owned_principals', 'Transfer or delete owned principals first.');
     const rows = await c.db.all<ResourceRow>('SELECT * FROM resources WHERE owner_id=$1', [id]);
-    if (rows.some((row) => connectionOf(row)))
+    if (rows.some((row) => serviceMethod(row)))
       fail(409, 'connections_active', 'Disconnect services before deleting this principal.');
     // The database keeps object cleanup jobs after the owning resource is removed.
     await c.db.transaction(async (connection) => {
@@ -182,10 +182,10 @@ export class Accounts {
       ]);
       for (const row of rows) {
         let name = row.name;
-        // A name is taken by what else its owner holds of the kind, except among items that hold connections.
+        // A name is taken by what else its owner holds of the kind, except among items that reach a service.
         if (
-          !connectionOf(row) && await c.db.one(
-            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT data ? 'connection'",
+          !serviceMethod(row) && await c.db.one(
+            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT (data ? 'connection' OR data ? 'method')",
             [to.id, row.kind, name],
             connection,
           )

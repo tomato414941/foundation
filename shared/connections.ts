@@ -85,6 +85,39 @@ export const connectionItem = (connection: z.infer<typeof ConnectionMetadata>, b
 export const applicationItem = (application: z.infer<typeof ApplicationMetadata>, bytes: Uint8Array): ItemMetadata =>
   ItemData.parse({ values: [{ name: applicationValue, hidden: true, bytes: bytes.byteLength }], application });
 
+// Whether what is entered for a method is kept as the values of an item: the fields a person or a machine enters, which
+// Foundation neither obtains nor renews at the service.
+export const keepsFields = (method: MethodDescription): method is Extract<MethodDescription, { kind: 'token' | 'approval' }> =>
+  method.kind === 'token' || method.kind === 'approval';
+// The account a document entered for a method names, kept as a shown value of this name beside the method's fields.
+export const accountValue = 'account';
+type FieldValue = { name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: Uint8Array };
+// The values of an item used with such a method, from what was entered for it: each field that holds something, a
+// secret one hidden, and the account a document among them names.
+export function fieldValues(state: ConnectionState): FieldValue[] {
+  if (!keepsFields(state.method) || !state.fields) throw new Error('Keep the tokens of this connection as its one hidden value.');
+  const fields = state.fields;
+  const values = state.method.config.fields.filter(field => fields[field.name]).map((field): FieldValue =>
+    field.secret === false ? { name: field.name, hidden: false, text: fields[field.name]! }
+      : { name: field.name, hidden: true, bytes: encode(fields[field.name]!) });
+  const { account } = connectionLabels(state);
+  return account && !values.some(value => value.name === accountValue)
+    ? [...values, { name: accountValue, hidden: false, text: account }] : values;
+}
+// What was entered for a method, from the values of the item that keeps it, as its holder uses and changes it. A field
+// the item has no value for was not entered, and is left to the method: to its default, or to being asked for.
+const noGeneration = '00000000-0000-4000-8000-000000000000';
+export function fieldConnection(methodId: string, method: MethodDescription, values: Array<{ name: string; text: string }>) {
+  if (!keepsFields(method)) fail(409, 'reconnect_required', 'Reconnect this service with the current connection format.');
+  const fields = Object.fromEntries(method.config.fields.flatMap(field => {
+    const text = values.find(value => value.name === field.name)?.text;
+    return text === undefined ? [] : [[field.name, text]];
+  }));
+  const state = ConnectionMaterial.safeParse({ format: 3, methodId, method, generation: noGeneration, appId: null, appGeneration: null, fields });
+  if (!state.success) fail(409, 'reconnect_required', 'Reconnect this service with the current connection format.');
+  return state.data;
+}
+
 // The account a connection's sealed document names, which only its holders can read. The server stores it as given; it
 // carries no authority. What a connection's method and settings are called is read from the method.
 export const ConnectionLabels = z.object({ account: z.string().max(2000) }).strict();

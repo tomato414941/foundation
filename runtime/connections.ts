@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { MethodDescription } from '../shared/contracts.js';
-import { ItemData, connectionValue } from '../shared/contracts.js';
-import { AppMaterial, connectionMetadata, openConnection, requiresApp, sealedConnection } from '../shared/connections.js';
+import { ItemData } from '../shared/contracts.js';
+import { AppMaterial, connectionMetadata, requiresApp, sealedConnection } from '../shared/connections.js';
 import type { AppState, ConnectionState } from '../shared/connections.js';
 import { connectionMethod, usesClientCredentials } from '../shared/connection-methods.js';
 import { visibleConnectionFields } from '../shared/connection-fields.js';
@@ -55,15 +55,14 @@ export class Connections {
     return connectionMetadata(material, this.provider(material.method).facts(material));
   }
   private source(id: string, part: 'application' | 'connection', sources: Sources) {
-    const source = sources.get(id);
-    if (!source || !ItemData.safeParse(source.content.metadata).data?.[part])
+    const source = sources.get(id), kept = source && ItemData.safeParse(source.content.metadata).data;
+    if (!source || !(part === 'connection' ? kept?.connection ?? kept?.method : kept?.application))
       fail(409, 'input_required', 'Include the connection and its application in the inputs.');
     return source.content;
   }
   // A connection is used with the method the server keeps for it now.
   private async material(id: string, content: SealedItemValue) {
-    const method = await this.broker.method(id);
-    const result = openConnection(await this.custody.value(content, connectionValue), content.metadata, method);
+    const result = await this.custody.opened(content, await this.broker.method(id));
     if (result.state === 'reconnect')
       fail(409, 'reconnect_required', 'Reconnect this service before using it.');
     return result;

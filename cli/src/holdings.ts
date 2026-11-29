@@ -21,15 +21,17 @@ export async function* heldBy(client: Client, owner: string,
   } while (after);
 }
 
-// What a command needs to name a thing and choose what it gives: an item's values by name, or the services and outputs
-// of the connection it holds. Values stay out.
+// What a command needs to name a thing and choose what it gives: an item's values by name, and the services it reaches
+// with the outputs its method gives. Values stay out.
 function line(resource: ResourceView, owner: string) {
   const named = { id: resource.id, kind: resource.kind, name: resource.name, owner };
   if (resource.kind !== 'item') return named;
-  const { connection, application, values } = resource.data;
-  if (connection) return { ...named, services: connection.services.map(service => service.name), outputs: connection.outputs,
-    state: connection.state };
-  return application ? { ...named, application: application.methodId } : { ...named, values: values.map(value => value.name) };
+  const { method, connection, application, values } = resource.data;
+  if (application) return { ...named, application: application.methodId };
+  // The tokens Foundation keeps for a connection are not a value to choose.
+  const own = connection && !method ? {} : { values: values.map(value => value.name) };
+  return connection ? { ...named, ...own, services: connection.services.map(service => service.name), outputs: connection.outputs,
+    state: connection.state } : { ...named, ...own };
 }
 
 // Everything this machine may read: what each principal it may read holds and what others let it read, or what one

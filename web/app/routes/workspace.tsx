@@ -7,6 +7,7 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from '../components/ui/breadcrumb';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/workspace';
 import { Principal, Resource } from '../../../shared/contracts';
@@ -35,9 +36,19 @@ export type WorkspaceContext = Awaited<ReturnType<typeof clientLoader>>;
 export function useWorkspace() {
   return useOutletContext<WorkspaceContext>();
 }
+// What the one signed in entered for a method, kept as one document before, is kept as the values of its item: once in
+// each page, when this browser holds their key.
+let enteredKept = false;
 export default function Workspace() {
   const data = useLoaderData<typeof clientLoader>();
   const { t } = useTranslation();
+  const signedInId = data.session.principal?.id;
+  useEffect(() => {
+    if (enteredKept || !signedInId) return;
+    enteredKept = true;
+    void import('../custody').then(({ custodyClient }) => custodyClient(signedInId)).then(client => client.keepEnteredAsValues())
+      .catch(() => { enteredKept = false; });
+  }, [signedInId]);
   const location = useLocation();
   const segments = location.pathname.split('/');
   const section = segments[3], detail = segments[4], operation = segments[5];

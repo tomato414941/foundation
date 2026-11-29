@@ -5,7 +5,7 @@ import type { MethodDescription } from './contracts.js';
 import { canonical, hash } from './digest.js';
 import { OAuthRelay, ProtectedWrite, relayContext } from './protocol.js';
 import { decode, open, base64url, thumbprint } from './encryption.js';
-import { AppMaterial, ConnectionMaterial, connectionMetadata, connectionLabels, keptConnection, sealedConnection, withMethod } from './connections.js';
+import { AppMaterial, ConnectionMaterial, connectionMetadata, connectionLabels, keepsFields, keptConnection, sealedConnection, withMethod } from './connections.js';
 import type { ConnectionState } from './connections.js';
 import { catalogDefinition, connectionMethod, selectScopes } from './connection-methods.js';
 import { ConnectService, OperationView, serviceStep } from './operations.js';
@@ -133,7 +133,8 @@ export class ConnectionClient {
   }
   // The write that saves the connection, as it was first sent: what is kept of it, with the connection's name and labels.
   private async write(flow: ConnectionFlow, state: ConnectionState) {
-    return ProtectedWrite.parse({ ...flow.proof, name: await this.name(flow, state.method), labels: connectionLabels(state) });
+    return ProtectedWrite.parse({ ...flow.proof, name: await this.name(flow, state.method),
+      ...(keepsFields(state.method) ? {} : { labels: connectionLabels(state) }) });
   }
   private authorizing(flow: ConnectionFlow): FlowProgress {
     const device = flow.deviceAuthorization;
@@ -333,6 +334,8 @@ export class ConnectionClient {
       return this.custody.api.json('/api/resources/' + flow.itemId, {}, Resource);
     };
     if (flow.proof) await commit(await this.write(flow, state));
+    else if (keepsFields(state.method))
+      await this.custody.saveFields({ id: flow.itemId, ownerId: flow.ownerId }, await this.name(flow, state.method), state, { previous, commit });
     else await this.custody.saveConnection({ id: flow.itemId, ownerId: flow.ownerId }, await this.name(flow, state.method),
       sealedConnection(state), await connectionMetadata(state), { previous, labels: connectionLabels(state), commit });
     flow.step = 'connected'; flow.connectionId = flow.itemId; await this.store.put(flow);

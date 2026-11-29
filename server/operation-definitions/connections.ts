@@ -9,7 +9,8 @@ import type { Catalog } from '../catalog.js';
 import type { Custody } from '../custody.js';
 import { fail } from '../errors.js';
 import { DefinitionRegistry } from '../definitions.js';
-import { connectionOf } from '../resources.js';
+import { methodOf, serviceMethod } from '../resources.js';
+import { keepsFields } from '../../shared/connections.js';
 import type { OperationServices } from '../builtin-definitions.js';
 import { keyholder } from './support.js';
 
@@ -34,7 +35,7 @@ export function defineConnections(definitions: DefinitionRegistry,
   // Saved secrets carry over when a connection changes its method, so keep it with the service it belongs to.
   const sameService = async (who: Parameters<Catalog['method']>[0], input: { connectionId?: string; methodId: string }) => {
     if (!input.connectionId) return;
-    const previous = String(connectionOf(await resources.get(input.connectionId))?.methodId);
+    const previous = String(serviceMethod(await resources.get(input.connectionId)));
     if (previous === input.methodId) return;
     const services = await catalog.servicesForMethod(who, previous);
     const next = new Set((await catalog.servicesForMethod(who, input.methodId)).map(service => service.id));
@@ -61,8 +62,10 @@ export function defineConnections(definitions: DefinitionRegistry,
         fail(409, 'operation_changed', 'Save the application prepared by this operation.');
       await requireFields(who, input, application.fields);
     }
-    // An item is saved with the values the operation names, each hidden or shown as it says, and nothing of a service.
+    // An item is saved with the values the operation names, each hidden or shown as it says. It neither holds a connection
+    // nor is an application, and the method its values were entered for stays the one it had.
     if ('values' in input && (!saved || saved.connection || saved.application ||
+      (saved.method ?? null) !== (input.resourceId ? methodOf(await resources.get(input.resourceId)) : null) ||
       canonical(saved.values.map(({ name, hidden }) => ({ name, hidden }))) !== canonical(input.values)))
       fail(409, 'operation_changed', 'Save the values named by this operation.');
     return resources.view(who, await custody.put(who, write));
@@ -81,7 +84,7 @@ export function defineConnections(definitions: DefinitionRegistry,
     async (who, input) => resources.db.transaction(async connection => {
       await connection.query('SELECT pg_advisory_xact_lock(736023743)');
       const row = await resources.get(input.connectionId, connection);
-      if (!connectionOf(row) || row.version !== input.version || row.owner_id !== input.ownerId)
+      if (!serviceMethod(row) || row.version !== input.version || row.owner_id !== input.ownerId)
         fail(409, 'operation_changed', 'Change permissions for the current connection.');
       await relations.openers(who, row, input.users, connection);
       return resources.view(who, await resources.get(row.id, connection));
@@ -102,22 +105,32 @@ export function defineConnections(definitions: DefinitionRegistry,
       complete: async (who, input, proof) => {
         await sameService(who, input);
         const method = await catalog.method(who, input.methodId), write = P.ProtectedWrite.parse(proof);
-        const held = C.ItemData.safeParse(write.content.metadata).data?.connection;
-        if (!held || write.ownerId !== input.ownerId ||
-          write.name !== (input.name ?? method.name) || input.connectionId && write.id !== input.connectionId ||
-          held.methodId !== input.methodId || held.methodKind !== method.kind ||
-          held.appId !== (input.appId ?? null) || held.state !== 'ready')
+        const saved = C.ItemData.safeParse(write.content.metadata).data, held = saved?.connection;
+        if (!saved || write.ownerId !== input.ownerId ||
+          write.name !== (input.name ?? method.name) || input.connectionId && write.id !== input.connectionId)
           fail(409, 'operation_changed', 'Save the connection approved by this operation.');
-        await requireFields(who, input, held.fields);
-        if (input.scopes && (method.kind === 'oauth' || method.kind === 'ovh') &&
-          canonical([...selectScopes(method.config.scopes, input.scopes)].sort()) !== canonical([...held.scopes].sort()))
-          fail(409, 'operation_changed', 'Save the service permissions approved by this operation.');
+        // What is entered for the method is saved as the values of the item, which names the method, and tokens
+        // Foundation keeps for it as the connection the item holds.
+        if (keepsFields(method)) {
+          if (saved.method !== input.methodId)
+            fail(409, 'operation_changed', 'Save the connection approved by this operation.');
+          await requireFields(who, input, Object.fromEntries(saved.values.flatMap(value => !value.hidden &&
+            method.config.fields.some(field => field.name === value.name && field.secret === false) ? [[value.name, value.text]] : [])));
+        } else {
+          if (!held || held.methodId !== input.methodId || held.methodKind !== method.kind ||
+            held.appId !== (input.appId ?? null) || held.state !== 'ready')
+            fail(409, 'operation_changed', 'Save the connection approved by this operation.');
+          await requireFields(who, input, held.fields);
+          if (input.scopes && (method.kind === 'oauth' || method.kind === 'ovh') &&
+            canonical([...selectScopes(method.config.scopes, input.scopes)].sort()) !== canonical([...held.scopes].sort()))
+            fail(409, 'operation_changed', 'Save the service permissions approved by this operation.');
+        }
         // Its users, when approved with it, are let in once it is saved; the device that saved it seals it for them.
         const row = await resources.db.transaction(async connection => {
           const saved = await custody.put(who, write, connection);
           if (input.users) await relations.openers(who, saved, input.users, connection);
           return saved;
         });
-        return { kind: 'connected', id: row.id, metadata: held };
+        return { kind: 'connected', id: row.id, metadata: held ?? { methodId: input.methodId, methodKind: method.kind } };
       } });
 }

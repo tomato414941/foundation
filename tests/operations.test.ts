@@ -131,7 +131,7 @@ test('依頼された接続の設定を保ったまま足りない設定を補�
   if (!('kind' in result) || result.kind !== 'saved' || !holdsConnection(result.resource)) throw new Error('Expected a saved connection.');
   assert.deepEqual(result.resource.data.connection.fields, { subdomain: 'workspace', email: 'owner@example.com' });
   assert.equal((await f.operations.get(id)).state, 'succeeded');
-  assert.equal(JSON.parse(decode(await f.client.value((await f.client.read(result.resource.id)).content, 'connection'))).fields.token, 'private-token');
+  assert.equal(decode(await f.client.value((await f.client.read(result.resource.id)).content, 'token')), 'private-token');
 });
 
 test('操作が失敗しても承認を保ち、承認者が同じ操作をやり直すと結果を更新する', async t => {

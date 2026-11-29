@@ -6,6 +6,7 @@ import type { SealedItemValue } from '../shared/custody.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
 import { Id, ItemData, standingOf } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
+import { keepsFields } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
 import type { Relations } from './relations.js';
 import { fail } from './errors.js';
@@ -45,9 +46,18 @@ export class Custody {
       fail(400, 'invalid_content', 'Seal each hidden value of the item under its name.');
     return metadata.data;
   }
-  // A connection uses its method, and the application it was made with; an application its method.
+  // Values entered for a method are the method's fields: one the method keeps secret stays hidden.
+  private async entered(metadata: ItemMetadata, connection: Queryable) {
+    if (!metadata.method) return;
+    const method = await this.resources.connectionMethod?.(metadata.method, connection);
+    if (!method || !keepsFields(method)) fail(400, 'wrong_method', 'Name a method that takes the values entered for it.');
+    if (metadata.values.some(value => !value.hidden && method.config.fields.some(field => field.name === value.name && field.secret !== false)))
+      fail(400, 'invalid_metadata', 'Keep the secret fields of the method as hidden values.');
+  }
+  // An item uses the method its values were entered for; a connection its method, and the application it was made with;
+  // an application its method.
   private async references(actor: Actor, id: string, metadata: ItemMetadata, connection: Queryable) {
-    const methodId = metadata.connection?.methodId ?? metadata.application?.methodId, appId = metadata.connection?.appId;
+    const methodId = metadata.method ?? metadata.connection?.methodId ?? metadata.application?.methodId, appId = metadata.connection?.appId;
     const values = [
       ...(Id.safeParse(methodId).success ? [{ id: methodId!, permission: 'use' as const }] : []),
       ...(appId ? [{ id: appId, permission: 'reveal' as const }] : []),
@@ -155,8 +165,10 @@ export class Custody {
       if (to && !current) fail(404, 'not_found', 'The item to transfer no longer exists.');
       let recipients: Recipient[];
       if (current) {
-        // What an item is to a service is decided when it is made.
-        if (current.kind !== 'item' || standingOf(current.data) !== standingOf(metadata))
+        // What an item is to a service is decided when it is made. One that reaches a service goes on reaching one:
+        // whether it keeps what was entered for its method or the tokens Foundation keeps follows the method.
+        const reaches = (data: { method?: unknown; connection?: unknown }) => data.method !== undefined || data.connection !== undefined;
+        if (current.kind !== 'item' || standingOf(current.data) !== standingOf(metadata) && !(reaches(current.data) && reaches(metadata)))
           fail(400, 'wrong_resource', 'Keep an item as the connection, the application or the values it was made as.');
         await this.resources.authorization.requireResource(actor, current, to ? 'transfer' : 'update', connection);
         if (!to && current.owner_id !== input.ownerId)
@@ -177,6 +189,7 @@ export class Custody {
         if (content.revision !== 1) fail(400, 'invalid_revision', 'Begin a sealed item at revision one.');
         recipients = await this.ownerRecipients(input.ownerId, connection);
       }
+      await this.entered(metadata, connection);
       await this.requireSealedFor(content, given ?? recipients);
       if (to && current)
         await this.relations.agree(actor, { kind: 'transfer', itemId: id, to }, this.relations.handing(current, to), connection);

@@ -9,7 +9,7 @@ import { principal } from './authorization.js';
 import type { Custody } from './custody.js';
 import type { Queryable } from './database.js';
 import { fail } from './errors.js';
-import { connectionOf } from './resources.js';
+import { connectionOf, serviceMethod } from './resources.js';
 import type { ResourceRow } from './resources.js';
 
 type Permission = z.infer<typeof ConnectionSharePermission>;
@@ -19,10 +19,10 @@ export class ConnectionSharing {
   constructor(readonly custody: Custody) {}
 
   private async protection(row: ResourceRow, subjectId: string, change: Change, connection: Queryable) {
-    const held = connectionOf(row)!;
-    if (held.state === 'reconnect')
+    const held = connectionOf(row);
+    if (held?.state === 'reconnect')
       fail(409, 'reconnect_required', 'Reconnect this service before sharing it.');
-    if (held.state === 'uncertain')
+    if (held?.state === 'uncertain')
       fail(409, 'connection_uncertain', 'Resolve the token update before sharing this connection.');
 
     const { resources } = this.custody;
@@ -33,7 +33,7 @@ export class ConnectionSharing {
       fail(409, 'share_recipient_key_required', 'The recipient needs an encryption key before they can use this connection.');
 
     // Using a connection made with a private application requires opening that application too.
-    const appId = held.appId;
+    const appId = held?.appId;
     if (typeof appId === 'string') {
       const app = await resources.get(appId, connection);
       const allowed = new Set((await this.custody.recipients(app, connection)).map(recipient => recipient.id));
@@ -53,7 +53,7 @@ export class ConnectionSharing {
     const { resources, relations } = this.custody;
     const row = await resources.get(id, connection);
     await resources.authorization.requireResource(actor, row, 'share', connection);
-    if (!connectionOf(row)) fail(400, 'wrong_kind', 'Choose a connection.');
+    if (!serviceMethod(row)) fail(400, 'wrong_kind', 'Choose a connection.');
     const line = (relation: string) => ({ objectId: id, subjectId, relation });
     const desired = permission && RoleOf[permission];
     if (desired) await relations.requireDraw(actor, line(desired), connection);

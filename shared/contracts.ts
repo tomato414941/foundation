@@ -354,12 +354,12 @@ const resourceBase = {
 // those who may open the item, and the item says only how large it is.
 export const ValueName = z.string().min(1).max(100).regex(/^(?!\s)(?![\s\S]*\s$)[^\u0000-\u001f\u007f]+$/u);
 export const ItemValue = z.discriminatedUnion('hidden', [
-  z.object({ name: ValueName, hidden: z.literal(false), text: z.string().max(2000) }).strict(),
+  z.object({ name: ValueName, hidden: z.literal(false), text: z.string().max(16384) }).strict(),
   z.object({ name: ValueName, hidden: z.literal(true), bytes: z.number().int().nonnegative() }).strict(),
 ]);
 export type ItemValueView = z.infer<typeof ItemValue>;
 export const distinctNames = (values: Array<{ name: string }>) => new Set(values.map(value => value.name)).size === values.length;
-const ItemValues = z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.');
+export const ItemValues = z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.');
 const Fields = z.record(z.string().max(100), z.string().max(16384));
 // How an item made through a method of a service stands with that service: the connection it holds. It is kept beside
 // what is sealed, and names the method by id; display names are not part of it: they travel as labels.
@@ -376,17 +376,20 @@ export const ConnectionMetadata = z.object({
 export const ApplicationMetadata = z.object({ methodId: z.string().min(1).max(200),
   clientId: z.string().max(1000), generation: Id, fields: Fields.optional() }).strict();
 // What is kept beside an item's sealed values, for anyone who sees the item: its values, and how it stands with a
-// service when it holds a connection to one or is an application registered at one. A connection's tokens are the one
-// hidden value named "connection", and an application's credentials the one named "application".
+// service. Values a person or a machine enters for a method of a service are the method's fields, each under the
+// field's name, and the item names the method: the method says what a command is given of them. A connection
+// Foundation makes and renews at the service keeps its tokens as the one hidden value named "connection", and an
+// application its credentials as the one named "application".
 export const connectionValue = 'connection', applicationValue = 'application';
 export const ItemData = z.object({
   values: ItemValues,
+  method: z.string().min(1).max(200).optional(),
   connection: ConnectionMetadata.optional(),
   application: ApplicationMetadata.optional(),
 }).strict().superRefine((item, context) => {
   const sealed = item.connection ? connectionValue : item.application ? applicationValue : null;
-  if (item.connection && item.application)
-    context.addIssue({ code: 'custom', message: 'An item holds a connection or is an application, not both.' });
+  if ([item.method, item.connection, item.application].filter(part => part !== undefined).length > 1)
+    context.addIssue({ code: 'custom', message: 'An item is used with a method, holds a connection or is an application: one of them.' });
   if (sealed && !(item.values.length === 1 && item.values[0]!.hidden && item.values[0]!.name === sealed))
     context.addIssue({ code: 'custom', path: ['values'], message: 'Keep what the service gave as the one hidden value named ' + sealed + '.' });
 });
@@ -397,6 +400,7 @@ export const ItemResource = z.object({
   // As its readers see it: a connection says what its method and settings are called and which services it reaches.
   data: z.object({
     values: ItemValues,
+    method: z.string().optional(),
     connection: z.object({
       methodId: z.string(),
       fields: z.record(z.string(), z.string()).default({}),

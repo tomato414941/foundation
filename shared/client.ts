@@ -3,9 +3,10 @@ import type { JWK } from 'jose';
 import { RequestView } from './operations.js';
 import { ApplicationMetadata, CatalogMethod, ConnectionMetadata, Id, ItemData, Recipient, Resource, applicationValue, connectionValue,
   listOf } from './contracts.js';
-import type { ItemMetadata, PublicEncryptionKey, ResourceView } from './contracts.js';
+import type { ItemMetadata, MethodDescription, PublicEncryptionKey, ResourceView } from './contracts.js';
 import { catalogDefinition } from './connection-methods.js';
-import { AppMaterial, openConnection } from './connections.js';
+import { AppMaterial, accountValue, fieldConnection, fieldValues, keepsFields, openConnection } from './connections.js';
+import type { ConnectionState } from './connections.js';
 import type { ConnectionLabels } from './connections.js';
 import { openValue, resealItem, sealValues, sealedFor } from './custody.js';
 import type { SealedItemValue } from './custody.js';
@@ -39,8 +40,9 @@ export async function transferResource(api: JsonApi, id: string, to: string, ope
 // What is kept beside an item's sealed values: each value, a hidden one by its size, and the connection it holds or the
 // application it is.
 function itemMetadata(values: Array<ItemValueInput | { name: string; hidden: true; bytes: Uint8Array }>,
-  kept: { connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata> }): ItemMetadata {
+  kept: { method?: string; connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata> }): ItemMetadata {
   return ItemData.parse({ values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: value.bytes.byteLength } : value),
+    ...(kept.method ? { method: kept.method } : {}),
     ...(kept.connection ? { connection: kept.connection } : {}), ...(kept.application ? { application: kept.application } : {}) });
 }
 // Opens and seals what its principal keeps. Foundation decides who may open an item: the device seals each value for
@@ -78,11 +80,20 @@ export class CustodyClient {
       values.map(entry => entry.name).join(', ') + '.');
     return value.hidden ? { hidden: true, bytes: await this.value(content, value.name) } : { hidden: false, bytes: encode(value.text) };
   }
-  // A connection as its holder reads it to change it: what is sealed of it, with its method as the method now is.
+  // A connection as its holder reads it to use or change it, with its method as the method now is: what was entered
+  // for the method, from the item's values, or the tokens Foundation keeps for it, from its one hidden value.
+  async opened(content: SealedItemValue, method: MethodDescription): Promise<ConnectionState> {
+    const kept = ItemData.parse(content.metadata);
+    if (!kept.method) return openConnection(await this.value(content, connectionValue), content.metadata, method);
+    const values = [];
+    for (const value of await this.values(content))
+      values.push({ name: value.name, text: value.hidden ? decode(value.bytes) : value.text });
+    return fieldConnection(kept.method, method, values);
+  }
   async connection(id: string) {
-    const { content } = await this.read(id), bytes = await this.value(content, connectionValue);
+    const { content } = await this.read(id);
     const method = catalogDefinition(await this.api.json('/api/connections/' + Id.parse(id) + '/method', {}, CatalogMethod));
-    return openConnection(bytes, content.metadata, method);
+    return this.opened(content, method);
   }
   // An application's credentials, opened.
   async application(content: SealedItemValue) {
@@ -104,8 +115,9 @@ export class CustodyClient {
       { connection }));
   }
   // Saves an item with these values: its hidden ones are sealed one by one, its shown ones are kept as they are read.
-  // An item that holds a connection or is an application says so beside its one hidden value.
-  async saveItem(target: ItemTarget, name: string, values: ItemValueInput[], options: { previous?: Saved;
+  // An item that holds a connection or is an application says so beside its one hidden value, and one whose values were
+  // entered for a method names the method.
+  async saveItem(target: ItemTarget, name: string, values: ItemValueInput[], options: { previous?: Saved; method?: string;
     connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata>;
     labels?: z.infer<typeof ConnectionLabels>;
     commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
@@ -119,6 +131,19 @@ export class CustodyClient {
     options: { previous?: Saved; labels?: z.infer<typeof ConnectionLabels>;
       commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
     return this.saveItem(target, name, [{ name: connectionValue, hidden: true, bytes }], { ...options, connection });
+  }
+  // Saves what was entered for a method that keeps fields, as the values of an item that names the method. Values the
+  // item keeps besides the method's fields stay with it, when this device can open it.
+  async saveFields(target: ItemTarget, name: string, state: ConnectionState,
+    options: { previous?: Saved; commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
+    const values: ItemValueInput[] = fieldValues(state), { previous } = options;
+    if (previous && keepsFields(state.method) && ItemData.parse(previous.content.metadata).method &&
+      await sealedFor(previous.content, this.keys.publicKey)) {
+      const fields = state.method.config.fields;
+      for (const value of await this.values(previous.content))
+        if (value.name !== accountValue && !fields.some(field => field.name === value.name)) values.push(value);
+    }
+    return this.saveItem(target, name, values, { ...options, method: state.methodId });
   }
   // Saves the item that is an application: its credentials are the item's one hidden value.
   saveApplication(target: ItemTarget, name: string, bytes: Uint8Array, application: z.infer<typeof ApplicationMetadata>,
@@ -203,6 +228,28 @@ export class CustodyClient {
       onProgress?.({ completed: ++completed, total: items.length });
     }
     return { done, failed };
+  }
+  // What this principal holds that was entered for a method and is still kept as one document, as it was before items
+  // kept such fields as their values, is kept as the values of its item from now on. One that cannot change now is
+  // left for another time.
+  async keepEnteredAsValues() {
+    const kept: string[] = [];
+    for (let after: string | null = null; ;) {
+      const page: { items: ResourceView[]; next: string | null } = await this.api.json('/api/principals/' + this.principalId + '/resources?' +
+        new URLSearchParams({ holding: 'connection', limit: '200', ...(after ? { after } : {}) }), {}, listOf(Resource));
+      for (const item of page.items) {
+        if (item.kind !== 'item' || item.ownerId !== this.principalId || item.data.method || !item.permissions.includes('update')) continue;
+        try {
+          const previous = await this.latest(item.id);
+          const method = catalogDefinition(await this.api.json('/api/connections/' + item.id + '/method', {}, CatalogMethod));
+          if (!previous.opens || !keepsFields(method)) continue;
+          await this.saveFields({ id: item.id, ownerId: item.ownerId }, item.name, await this.opened(previous.content, method), { previous });
+          kept.push(item.id);
+        } catch { /* Left as it is kept, and tried again the next time. */ }
+      }
+      if (!page.next) return kept;
+      after = page.next;
+    }
   }
   // The items to open for a command, with the application each connection was made with.
   async sourceContents(ids: string[]) {
