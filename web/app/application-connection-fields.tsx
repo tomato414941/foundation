@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { applicationOf, connectionOf } from '../../shared/contracts';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Notice } from './components';
@@ -22,17 +23,18 @@ export function ApplicationConnectionFields({ purpose, compact = false, method, 
   // approves them and each connection has its own. Registering them as a separate step would only add a step, so they
   // are entered with the connection, which registers them as its application.
   const direct = purpose === 'connection' && !!behavior?.requiresApp && !behavior.browserAuthorization;
-  const [appId, setAppId] = useState(selectedAppId ?? (existing?.kind === 'connection' ? existing.data.appId ?? '' : apps[0]?.id ?? (direct ? 'new' : '')));
+  const [appId, setAppId] = useState(selectedAppId ?? (connectionOf(existing) ? connectionOf(existing)!.appId ?? '' : apps[0]?.id ?? (direct ? 'new' : '')));
   const inline = direct && appId === 'new';
   const chooseApp = !compact || !selectedAppId && (apps.length > 1 || direct);
   const selected = apps.find(item => item.id === appId);
-  const applicationFields = selected?.kind === 'app' ? selected.data.fields : {};
+  const applicationFields = applicationOf(selected)?.fields ?? {};
   return <>
     {purpose === 'connection' && <>
       {behavior?.requiresApp && apps.length > 0 && (chooseApp ? <SelectField name="appId" label={t('app')} value={appId} onValueChange={value => {
         setAppId(value);
         const app = apps.find(item => item.id === value);
-        if (app?.kind === 'app') onFieldsChange?.(app.data.fields);
+        const registered = applicationOf(app);
+        if (registered) onFieldsChange?.(registered.fields);
       }} disabled={!!selectedAppId}>
         {apps.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
         {direct && <SelectItem value="new">{t('newApplication')}</SelectItem>}
@@ -45,7 +47,7 @@ export function ApplicationConnectionFields({ purpose, compact = false, method, 
     </>}
     {(purpose === 'app' || inline) && <>
       <InputField name="clientId" required label={t(identifierLabel)}
-        defaultValue={clientId ?? (existing?.kind === 'app' ? existing.data.clientId : '')} readOnly={!!clientId} />
+        defaultValue={clientId ?? applicationOf(existing)?.clientId ?? ''} readOnly={!!clientId} />
       {secretVisible && <InputField name="clientSecret" type="password" autoComplete="new-password" required={(inline || !existing) && secretRequired}
         label={t(secretLabel)} hint={existing ? t('unchangedSecret') : undefined} />}
       {callback && <InputField label={t('callbackUrl')}

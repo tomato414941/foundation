@@ -1,9 +1,11 @@
 import type { Actor } from './authorization.js';
 import type { Custody } from './custody.js';
 import type { Queryable } from './database.js';
+import { connectionOf } from './resources.js';
 import type { ResourceRow } from './resources.js';
 import { usesClientCredentials } from '../shared/connection-methods.js';
 import { canonical } from '../shared/digest.js';
+import { ItemData } from '../shared/contracts.js';
 import { SealedItem, sealedFor } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import { fail, required } from './errors.js';
@@ -30,7 +32,7 @@ export class ConnectionOperations {
   private async allowed(actor: Actor, resourceId: string, connection: Queryable = this.db.pool) {
     await this.custody.resources.authorization.active(actor, connection);
     const row = await this.custody.resources.get(resourceId, connection);
-    if (row.kind !== 'connection' || !await this.custody.resources.authorization.can(actor, row, 'reveal', connection))
+    if (!connectionOf(row) || !await this.custody.resources.authorization.can(actor, row, 'reveal', connection))
       fail(403, 'forbidden', 'Only one who may open this connection can renew it.');
     const content = await this.custody.get(resourceId, connection), own = (await this.custody.keyed([actor.id], connection))[0];
     if (!own || !await sealedFor(content, own.publicKey))
@@ -84,14 +86,15 @@ export class ConnectionOperations {
 
   private async saveResult(actor: Actor, resource: ResourceRow, previous: SealedItemValue, content: SealedItemValue,
     connection: Queryable, operationId?: string) {
-    this.custody.metadata('connection', content);
+    const metadata = this.custody.metadata(content), next = metadata.connection, before = ItemData.parse(previous.metadata).connection;
     if (content.revision !== previous.revision + 1)
       fail(409, 'changed', 'A token update must replace the current revision of the connection.');
-    if (kept.some(key => content.metadata[key] !== previous.metadata[key]))
+    if (!next || !before || kept.some(key => next[key] !== before[key]))
       fail(409, 'changed', 'A token update must keep the connection method and application.');
     await this.custody.requireSealedFor(content, await this.custody.recipients(resource, connection));
     await connection.query('UPDATE resource_custody SET content=$2 WHERE resource_id=$1', [resource.id, JSON.stringify(content)]);
-    await this.custody.resources.update(resource, { data: { ...resource.data, ...content.metadata, state: 'ready' } }, connection);
+    await this.custody.resources.update(resource, { data: { ...metadata,
+      connection: { ...connectionOf(resource), ...next, state: 'ready' } } }, connection);
     await this.custody.resources.audit.record(resource.owner_id, actor.id, 'connection.renew', resource.id,
       { ...(operationId ? { operationId } : {}), revision: content.revision }, connection);
   }
@@ -102,14 +105,15 @@ export class ConnectionOperations {
       await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [resourceId]);
       const { row, content: previous } = await this.allowed(actor, resourceId, connection);
-      const method = await resources.connectionMethod?.(String(previous.metadata.methodId), connection);
+      const before = ItemData.parse(previous.metadata).connection;
+      const method = before && await resources.connectionMethod?.(before.methodId, connection);
       if (!method || !usesClientCredentials(method))
         fail(409, 'wrong_grant', 'Use the token update operation for this connection method.');
-      if (row.data.state === 'reconnect' || content.metadata.state !== 'ready')
+      if (connectionOf(row)?.state === 'reconnect' || ItemData.safeParse(content.metadata).data?.connection?.state !== 'ready')
         fail(409, 'reconnect_required', 'Reconnect this service before using it.');
-      const appId = previous.metadata.appId;
+      const appId = before.appId;
       let currentAppRevision: number | null = null;
-      if (typeof appId === 'string') {
+      if (appId) {
         await resources.authorization.requireResource(actor, await resources.get(appId, connection), 'reveal', connection);
         currentAppRevision = (await this.custody.get(appId, connection)).revision;
       }
@@ -157,7 +161,7 @@ export class ConnectionOperations {
         [id, fence],
       );
       if (changed.rowCount) await connection.query(
-        `UPDATE resources SET data=jsonb_set(data,'{state}','"uncertain"'),version=version+1 WHERE id=$1`,
+        `UPDATE resources SET data=jsonb_set(data,'{connection,state}','"uncertain"'),version=version+1 WHERE id=$1`,
         [operation.resource_id],
       );
     });
@@ -174,7 +178,7 @@ export class ConnectionOperations {
         [id, fence], connection);
       if (!updated) fail(409, 'invalid_operation', 'Only an update sent to the service can be refused by it.');
       await connection.query(
-        `UPDATE resources SET data=jsonb_set(data,'{state}','"reconnect"'),version=version+1 WHERE id=$1`, [operation.resource_id]);
+        `UPDATE resources SET data=jsonb_set(data,'{connection,state}','"reconnect"'),version=version+1 WHERE id=$1`, [operation.resource_id]);
       return updated;
     });
   }
@@ -213,7 +217,7 @@ export class ConnectionOperations {
         [row.id],
       );
       if (changed.rowCount) await connection.query(
-        `UPDATE resources SET data=jsonb_set(data,'{state}','"ready"'),version=version+1 WHERE id=$1 AND data->>'state'='uncertain'`,
+        `UPDATE resources SET data=jsonb_set(data,'{connection,state}','"ready"'),version=version+1 WHERE id=$1 AND data->'connection'->>'state'='uncertain'`,
         [row.resource_id],
       );
     });
@@ -227,7 +231,7 @@ export class ConnectionOperations {
         [row.id],
       );
       if (changed.rowCount) await connection.query(
-        `UPDATE resources SET data=jsonb_set(data,'{state}','"uncertain"'),version=version+1 WHERE id=$1`, [row.resource_id],
+        `UPDATE resources SET data=jsonb_set(data,'{connection,state}','"uncertain"'),version=version+1 WHERE id=$1`, [row.resource_id],
       );
     });
   }

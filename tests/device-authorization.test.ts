@@ -6,11 +6,10 @@ import { ConnectionClient } from '../shared/connection-client.js';
 import { OperationClient } from '../shared/operation-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
 import { flowOutput } from '../cli/src/connections.js';
-import { AppMaterial } from '../shared/connections.js';
-import { Resource } from '../shared/contracts.js';
+import { Resource, ItemData } from '../shared/contracts.js';
 import { OperationView } from '../shared/operations.js';
 import { canonical } from '../shared/digest.js';
-import { decode, encode } from '../shared/encryption.js';
+import { encode } from '../shared/encryption.js';
 import { DomainError } from '../shared/errors.js';
 
 type Fixture = Awaited<ReturnType<typeof flowFixture>>;
@@ -130,10 +129,10 @@ test('デバイス認証中にアプリが変更されたら、現在のアプ�
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const client = await cli(f), { app, progress } = await start(f, client);
   const previous = await f.client.read(app.id);
-  const material = AppMaterial.parse(JSON.parse(decode(await f.client.reveal(app.id))));
+  const material = await f.client.application(previous.content);
   const changed = { ...material, generation: crypto.randomUUID(), clientId: 'another-client' };
-  await f.client.save({ id: app.id, ownerId: app.ownerId, kind: 'app' }, app.name, encode(canonical(changed)),
-    { previous, metadata: { ...previous.content.metadata, generation: changed.generation, clientId: changed.clientId } });
+  await f.client.saveApplication({ id: app.id, ownerId: app.ownerId }, app.name, encode(canonical(changed)),
+    { ...ItemData.parse(previous.content.metadata).application!, generation: changed.generation, clientId: changed.clientId }, { previous });
   t.mock.timers.tick(5_000);
   await assert.rejects(client.connections.progress(progress.flow.id), /current application/);
   assert.equal(f.requests.length, 1);

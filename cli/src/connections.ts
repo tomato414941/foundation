@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Client } from './client.js';
 import { heldBy } from './holdings.js';
-import { CatalogEntry, Id, Name, Relation, Resource, listOf } from '../../shared/contracts.js';
-import type { CatalogConnectionMethod, CatalogService } from '../../shared/contracts.js';
+import { CatalogEntry, Id, Name, Relation, Resource, holdsConnection, listOf } from '../../shared/contracts.js';
+import type { CatalogConnectionMethod, CatalogService, ConnectionView } from '../../shared/contracts.js';
 import { ConnectService, OperationView, RequestView } from '../../shared/operations.js';
 import type { OperationRecordView, RequestRecordView } from '../../shared/operations.js';
 import { connectionMethod } from '../../shared/connection-methods.js';
@@ -32,7 +32,6 @@ export function connectionResult(progress: OperationResultView) {
     return { kind: 'connected' as const, id: progress.id, connectionId: savedConnection.parse(progress.result).id };
   return progress;
 }
-type Connection = Extract<z.infer<typeof Resource>, { kind: 'connection' }>;
 const outputsOf = (method: CatalogConnectionMethod) => connectionMethod(method).outputs;
 const describe = (method: CatalogConnectionMethod) => method.id + ' (' + outputsOf(method).join(', ') + ')';
 
@@ -78,8 +77,8 @@ export async function chooseMethod(client: Client, input: { service?: string; me
 export async function ownerApplication(client: Client, owner: string, method: CatalogConnectionMethod, named?: string) {
   if (named) return Id.parse(named);
   const apps: string[] = [];
-  for await (const item of heldBy(client, owner, { kind: 'app' }))
-    if (item.kind === 'app' && item.ownerId === owner && item.data.methodId === method.id && item.permissions.includes('reveal'))
+  for await (const item of heldBy(client, owner, { holding: 'application' }))
+    if (item.kind === 'item' && item.ownerId === owner && item.data.application?.methodId === method.id && item.permissions.includes('reveal'))
       apps.push(item.id);
   if (apps.length > 1) throw new Error('The owner has several applications for ' + method.id + '. Choose one with --app: ' + apps.join(', '));
   return apps[0];
@@ -112,18 +111,19 @@ export async function existingConnection(client: Client, input: {
   owner: string; canListOwner: boolean; service: CatalogService; outputs: string[];
 }) {
   const { owner, canListOwner, service, outputs } = input;
-  const matches = (item: z.infer<typeof Resource>): item is Connection => item.ownerId === owner &&
-    item.kind === 'connection' && item.permissions.includes('reveal') && item.data.state === 'ready' &&
-    item.data.services.some(entry => entry.id === service.id) && outputs.every(name => item.data.outputs.includes(name));
+  const matches = (item: z.infer<typeof Resource>): item is ConnectionView => item.ownerId === owner &&
+    holdsConnection(item) && item.permissions.includes('reveal') && item.data.connection.state === 'ready' &&
+    item.data.connection.services.some(entry => entry.id === service.id) &&
+    outputs.every(name => item.data.connection.outputs.includes(name));
   if (!canListOwner) {
     const shared = await client.json('/api/resources/shared', {}, listOf(Resource));
     return shared.items.find(matches) ?? null;
   }
-  for await (const item of heldBy(client, owner, { kind: 'connection' })) if (matches(item)) return item;
+  for await (const item of heldBy(client, owner, { holding: 'connection' })) if (matches(item)) return item;
   return null;
 }
-export function connectionOutput(connection: Connection) {
-  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, outputs: connection.data.outputs };
+export function connectionOutput(connection: ConnectionView) {
+  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, outputs: connection.data.connection.outputs };
 }
 // Asks the owner to make the connection in their browser, entering what it needs there.
 export async function requestConnection(client: Client, input: {
@@ -145,7 +145,7 @@ export async function awaitRequestedConnection(client: Client, request: RequestR
       const operation = await client.json('/api/operations/' + made.id, {}, OperationView);
       if (operation.state !== 'succeeded') return { kind: operation.state, requestId: request.id, operationId: operation.id, error: operation.error };
       const connection = await client.json('/api/resources/' + savedConnection.parse(operation.result).id, {}, Resource);
-      if (connection.kind !== 'connection') throw new Error('The request did not make a connection.');
+      if (!holdsConnection(connection)) throw new Error('The request did not make a connection.');
       return { kind: 'connected', requestId: request.id, operationId: operation.id, ...connectionOutput(connection) };
     }
     if (Date.now() >= deadline)

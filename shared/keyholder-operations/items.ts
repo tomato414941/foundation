@@ -22,8 +22,8 @@ export function itemOperation(client: KeyholderClient): KeyholderOperation {
       try { return { name, hidden, text: typeof value === 'string' ? value : text(value) }; }
       catch { throw new Error('Show only a value that is text: ' + name + '.'); }
     });
-    const resource = await client.custody.saveItem({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId,
-      kind: 'item' }, destination.name, values, { previous,
+    const resource = await client.custody.saveItem({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId },
+      destination.name, values, { previous,
       commit: async write => Resource.parse((await client.commit(plan, write as unknown as JsonValue)).result) });
     return { kind: 'saved' as const, resource, operationId: plan.id };
   } };

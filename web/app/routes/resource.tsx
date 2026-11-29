@@ -6,7 +6,7 @@ import { cn } from 'cn';
 import { Link, redirect, useActionData, useLoaderData } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/resource';
-import { CatalogMethod, Resource } from '../../../shared/contracts';
+import { CatalogMethod, Resource, holdsConnection } from '../../../shared/contracts';
 import type { ConnectionView, ItemValueView } from '../../../shared/contracts';
 import { catalogDefinition } from '../../../shared/connection-methods';
 import { connectionConsole } from '../../../shared/connection-fields';
@@ -36,13 +36,13 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
   if (resource.ownerId !== params.owner || resource.kind !== resourceKind(params.section))
     throw new Response('Not found', { status: 404 });
   let serviceConsole: string | undefined;
-  if (resource.kind === 'connection') {
+  if (holdsConnection(resource)) {
     const method = await api('/connections/' + resource.id + '/method', { signal: request.signal }, CatalogMethod)
       .catch(error => {
         if (error instanceof ApiFailure && error.status === 404) return null;
         throw error;
       });
-    if (method) serviceConsole = connectionConsole(catalogDefinition(method), resource.data.fields);
+    if (method) serviceConsole = connectionConsole(catalogDefinition(method), resource.data.connection.fields);
   }
   return { resource, serviceConsole };
 }
@@ -64,7 +64,7 @@ export default function ResourceDetail() {
   } | null>(null);
   const [minutes, setMinutes] = useState(15);
   const can = (action: (typeof item.permissions)[number]) => item.permissions.includes(action);
-  if (item.kind === 'connection')
+  if (holdsConnection(item))
     return <ConnectionDetail key={item.id} item={item} serviceConsole={serviceConsole} />;
   return (
     <Page
@@ -92,7 +92,13 @@ export default function ResourceDetail() {
     >
       <ErrorNotice error={task.error ?? (result && 'error' in result ? result.error : null)} />
       <Panel><BoxDetails item={item} /></Panel>
-      {item.kind === 'item' && (
+      {item.kind === 'item' && item.data.application && (
+        <Panel>
+          <Detail label={t('kind')}>{t('app')}</Detail>
+          <Detail label={t('clientId')}>{item.data.application.clientId}</Detail>
+        </Panel>
+      )}
+      {item.kind === 'item' && !item.data.application && (
         <Panel title={t('values')}>
           <div className="divide-y">
             {item.data.values.map(value => <ItemValueRow key={value.name} itemId={item.id} value={value}
@@ -150,7 +156,7 @@ export default function ResourceDetail() {
       )}
       {item.kind === 'method' && can('use') && (
         <Button variant="ghost" asChild>
-          <Link to={`/p/${item.ownerId}/services/new?method=${item.id}`}>{t('connect')}</Link>
+          <Link to={`/p/${item.ownerId}/items/new?as=connection&method=${item.id}`}>{t('connect')}</Link>
         </Button>
       )}
       {can('delete') && (
@@ -167,14 +173,15 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
   const result = useActionData<typeof clientAction>();
   const infoId = useId();
   const [infoOpen, setInfoOpen] = useState(false);
-  const keyLabel = item.data.methodKind === 'token' ? connectionKeyLabel(item.data.methodName) : undefined;
-  const service = item.data.services.length === 1 ? item.data.services[0]?.name : undefined;
+  const held = item.data.connection;
+  const keyLabel = held.methodKind === 'token' ? connectionKeyLabel(held.methodName) : undefined;
+  const service = held.services.length === 1 ? held.services[0]?.name : undefined;
 
   return (
     <Page
       title={item.name}
-      status={<State value={item.data.state} />}
-      back={{ to: `/p/${item.ownerId}/services`, label: t('backToList') }}
+      status={<State value={held.state} />}
+      back={{ to: `/p/${item.ownerId}/items`, label: t('backToList') }}
       actions={item.permissions.includes('share') && <Button variant="outline" asChild><Link to="share">{t('share')}</Link></Button>}
     >
       <ErrorNotice error={result && 'error' in result ? result.error : null} />
@@ -183,17 +190,17 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <dl className="min-w-0 space-y-1">
               <dt className="text-sm text-muted-foreground">{t('method')}</dt>
-              <dd className="font-medium wrap-anywhere">{keyLabel ? t(keyLabel) : connectionMethodName(item.data.methodName, t, service)}</dd>
+              <dd className="font-medium wrap-anywhere">{keyLabel ? t(keyLabel) : connectionMethodName(held.methodName, t, service)}</dd>
             </dl>
             {item.permissions.includes('update') && (
-              <Button variant={item.data.state === 'reconnect' ? 'default' : 'ghost'} className="min-h-10 lg:min-h-8" asChild>
+              <Button variant={held.state === 'reconnect' ? 'default' : 'ghost'} className="min-h-10 lg:min-h-8" asChild>
                 <Link to="edit">
                   {keyLabel ? t('changeConnectionKey', { keyName: t(keyLabel) }) : t('reconnect')}
                 </Link>
               </Button>
             )}
           </div>
-          <div className="space-y-4 empty:hidden"><ConnectionFacts value={item.data} /></div>
+          <div className="space-y-4 empty:hidden"><ConnectionFacts value={held} /></div>
         </div>
 
         <aside aria-label={t('connectionInfo')} className="min-w-0 border-t lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:border-t-0 lg:border-l lg:py-5 lg:pl-6">
@@ -219,9 +226,9 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
                 <dd><DateText value={item.updatedAt} /></dd>
               </dl>
               <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-                {item.data.services.length > 0 && <dl className="min-w-0 space-y-1">
+                {held.services.length > 0 && <dl className="min-w-0 space-y-1">
                   <dt className="text-muted-foreground">{t('service')}</dt>
-                  <dd className="wrap-anywhere">{item.data.services.map(entry => entry.name).join(', ')}</dd>
+                  <dd className="wrap-anywhere">{held.services.map(entry => entry.name).join(', ')}</dd>
                 </dl>}
                 {serviceConsole && <ExternalLink href={serviceConsole}>{t('serviceConsole')}</ExternalLink>}
               </div>

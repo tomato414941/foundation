@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import * as C from '../../shared/contracts.js';
 import { ResourceTransfer } from '../../shared/protocol.js';
-import { isProtected } from '../../shared/protected.js';
 import { fail } from '../errors.js';
 import { DefinitionRegistry } from '../definitions.js';
 import type { OperationServices } from '../builtin-definitions.js';
@@ -70,9 +69,9 @@ export function defineResources(definitions: DefinitionRegistry, services: Pick<
     const row = await resources.get(input.id);
     await authorization.requireResource(who, row, 'transfer');
     if (input.content) {
-      if (!isProtected(row.kind)) fail(400, 'wrong_content', 'Only sealed items carry their content when passed on.');
+      if (row.kind !== 'item') fail(400, 'wrong_content', 'Only items carry their content when passed on.');
       return resources.view(who, await custody.transfer(who, input.to,
-        { id: row.id, name: row.name, kind: row.kind, ownerId: input.to, version: input.version, content: input.content }));
+        { id: row.id, name: row.name, ownerId: input.to, version: input.version, content: input.content }));
     }
     return resources.view(who, await relations.transferResource(who, row.id, input.to, input.version));
   });

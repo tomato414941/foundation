@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 import { File, KeyRound, Link2, Plug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { applicationOf, connectionOf } from '../../shared/contracts';
 import type { ResourceView } from '../../shared/contracts';
 import { Bytes, DateText, Empty, State } from './components';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table';
@@ -39,15 +40,16 @@ export function ResourceTable({
         </TableHeader>
         <TableBody>
           {items.map((item) => {
-            const state = 'state' in item.data ? item.data.state : null;
+            const connection = connectionOf(item), application = applicationOf(item);
+            const state = connection?.state ?? null;
             const stateBadge = state && <State value={state} />;
             // An item is as large as what its hidden values seal.
             const sealedSize = item.kind === 'item'
               ? item.data.values.reduce((total, value) => total + (value.hidden ? value.bytes : 0), 0) : null;
             const Icon =
-              item.kind === 'connection'
+              connection
                 ? Link2
-                : item.kind === 'item'
+                : item.kind === 'item' && !application
                   ? KeyRound
                   : item.kind === 'object'
                     ? File
@@ -66,12 +68,13 @@ export function ResourceTable({
                       >
                         {item.name}
                       </Link>
-                      {item.kind === 'connection' && (
-                        <>
-                          <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">
-                            {connectionMethodName(item.data.methodName, t)}
-                          </p>
-                        </>
+                      {connection && (
+                        <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">
+                          {connectionMethodName(connection.methodName, t)}
+                        </p>
+                      )}
+                      {application && (
+                        <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">{t('app')}</p>
                       )}
                       {item.kind === 'item' && item.data.values.length > 1 && (
                         <p className="text-xs whitespace-normal text-muted-foreground wrap-anywhere">

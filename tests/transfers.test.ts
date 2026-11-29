@@ -3,15 +3,14 @@ import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 import { CustodyClient, transferResource } from '../shared/client.js';
 import { openItemValue, sealItemValue } from './support.js';
-import { openItem, openValue } from '../shared/custody.js';
+import { openValue } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { DeviceKeys } from '../shared/client.js';
 import { decode, newIdentityKeys, publicPart } from '../shared/encryption.js';
 
-// Everything an item seals, opened: its one document, or each of its hidden values.
-const openAll = async (content: SealedItemValue, keys: DeviceKeys) => 'sealed' in content
-  ? [await openItem(content, keys.privateKey, keys.publicKey)]
-  : Promise.all(content.values.map(value => openValue(content, value.name, keys.privateKey, keys.publicKey)));
+// Everything an item seals, opened: each of its hidden values.
+const openAll = async (content: SealedItemValue, keys: DeviceKeys) =>
+  Promise.all(content.values.map(value => openValue(content, value.name, keys.privateKey, keys.publicKey)));
 import { OperationView, RequestView } from '../shared/operations.js';
 import { Recipient, Resource, listOf } from '../shared/contracts.js';
 import type { Database } from '../server/database.js';
@@ -161,7 +160,7 @@ test('内容を保存すると現在の所有者を保ち値を更新する', as
   const previous = await f.client.read(f.resource.id);
   const content = await sealItemValue('confidential-value', [f.stranger.keys], previous.content.revision + 1);
   await assert.rejects(f.api(f.owner.token).json('/api/resources/' + f.resource.id + '/custody', { method: 'PUT', body: {
-    id: f.resource.id, name: f.resource.name, kind: 'item', ownerId: f.stranger.actor.id, version: previous.version, content } }),
+    id: f.resource.id, name: f.resource.name, ownerId: f.stranger.actor.id, version: previous.version, content } }),
     { code: 'transfer_required' });
   await f.keepValue(f.resource.name, 'updated by its owner', { id: f.resource.id, previous });
   assert.equal((await f.resources.get(f.resource.id)).owner_id, f.owner.actor.id);

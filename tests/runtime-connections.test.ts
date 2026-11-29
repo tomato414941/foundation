@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { delegatedFixture, MemoryJournal } from './delegation-support.js';
+import { sealPart } from './support.js';
 import { ConnectionOperations } from '../server/connection-operations.js';
 import { Connections } from '../runtime/connections.js';
 import type { ConnectionBroker, Sources } from '../runtime/connections.js';
 import type { AwsConnectionProvider } from '../runtime/aws.js';
-import { MethodDefinition } from '../shared/contracts.js';
+import { ItemData, MethodDefinition } from '../shared/contracts.js';
+import { connectionOf } from '../server/resources.js';
 import { AppMaterial, ConnectionMaterial, connectionMetadata, openConnection, sealedConnection } from '../shared/connections.js';
 import { canonical } from '../shared/digest.js';
-import { openItem, sealItem } from '../shared/custody.js';
+import { openValue } from '../shared/custody.js';
 import { CustodyClient } from '../shared/client.js';
 import type { JsonApi } from '../shared/client.js';
 import { decode, encode } from '../shared/encryption.js';
@@ -26,7 +28,7 @@ async function setup(respond: (request: OutboundRequest) => Promise<OutboundResp
   const appMaterial = AppMaterial.parse({ format: 1, methodId: 'provider:oauth', generation: crypto.randomUUID(),
     clientId: 'runtime-client', clientSecret: 'runtime-client-secret', fields: {} });
   const appMetadata = { methodId: 'provider:oauth', clientId: appMaterial.clientId, generation: appMaterial.generation };
-  const app = await f.keep(f.owner.actor, f.owner.actor.id, 'Application', canonical(appMaterial), 'app', appMetadata);
+  const app = await f.keep(f.owner.actor, f.owner.actor.id, 'Application', canonical(appMaterial), 'application', appMetadata);
   const appContent = (await f.custody.read(f.owner.actor, app.id)).content;
   const operations = new ConnectionOperations(f.custody), journal = new MemoryJournal();
   const broker: ConnectionBroker = {
@@ -61,7 +63,7 @@ async function setup(respond: (request: OutboundRequest) => Promise<OutboundResp
     const row = await f.keep(f.owner.actor, f.owner.actor.id, name, decode(sealedConnection(material)), 'connection',
       await connectionMetadata(material));
     const content = (await f.custody.read(f.owner.actor, row.id)).content;
-    const sources: Sources = new Map([[row.id, { kind: 'connection', content }], [application.id, { kind: 'app', content: application.content }]]);
+    const sources: Sources = new Map([[row.id, { content }], [application.id, { content: application.content }]]);
     return { id: row.id, material, content, sources };
   }
   return { ...f, method, app, appMaterial, appMetadata, appContent, operations, journal, broker, device, connections,
@@ -74,7 +76,7 @@ test('再認証が必要な接続は利用とトークン更新を再接続ま�
     const c = await f.storedConnection('Needs reconnection', 'reconnect');
     await assert.rejects(f.connections.outputs(c.id, c.sources, new AbortController().signal), { code: 'reconnect_required' });
     assert.equal(f.requests.length, 0);
-    assert.equal((await f.custody.read(f.owner.actor, c.id)).content.metadata.state, 'reconnect');
+    assert.equal(ItemData.parse((await f.custody.read(f.owner.actor, c.id)).content.metadata).connection?.state, 'reconnect');
   } finally { await f.close(); }
 });
 
@@ -91,7 +93,7 @@ test('更新したトークンを手元に記録し、管理サーバーへの�
     await f.connections.reconcile();
     const updated = (await f.custody.read(f.owner.actor, c.id)).content;
     assert.equal(updated.revision, 2);
-    assert.equal(openConnection(await openItem(updated, f.owner.keys.privateKey, f.owner.keys.publicKey), updated.metadata,
+    assert.equal(openConnection(await openValue(updated, 'connection', f.owner.keys.privateKey, f.owner.keys.publicKey), updated.metadata,
       f.method).oauth!.refreshToken, 'new-refresh');
     assert.equal(f.requests.filter(request => request.url.endsWith('/token')).length, 1);
   } finally { await f.close(); }
@@ -103,9 +105,9 @@ test('アプリがまだ包まれていない読み手は接続を更新せず�
     : response({ id: 'account-1', name: 'Account' }));
   try {
     // An application sealed only for its owner, as before it is sealed again for a delegate let in since.
-    const ownersOnly = await sealItem(encode(canonical(f.appMaterial)), [f.owner.keys], 1, f.appMetadata);
+    const ownersOnly = await sealPart('application', canonical(f.appMaterial), [f.owner.keys], 1, f.appMetadata);
     const kept = await f.storedConnection('Owner renews');
-    kept.sources.set(f.app.id, { kind: 'app', content: ownersOnly });
+    kept.sources.set(f.app.id, { content: ownersOnly });
     await assert.rejects(f.connections.outputs(kept.id, kept.sources, new AbortController().signal), { code: 'refresh_required' });
     assert.equal(await f.operations.state(f.delegate.actor, kept.id), null);
     assert.equal(f.requests.length, 0);
@@ -126,7 +128,7 @@ test('更新で権限が変わった接続も、そのまま更新して使う',
     assert.ok(Object.values(used.values).includes('broad-access'));
     const updated = await f.custody.get(c.id);
     assert.equal(updated.revision, 2);
-    assert.deepEqual(updated.metadata.scopes, ['read', 'write']);
+    assert.deepEqual(ItemData.parse(updated.metadata).connection?.scopes, ['read', 'write']);
   } finally { await f.close(); }
 });
 
@@ -147,7 +149,7 @@ test('更新したトークンを包む間に開ける相手が変わると、�
     } }, f.journal, f.transport);
     await racing.outputs(c.id, c.sources, new AbortController().signal);
     const shared = (await f.custody.read(f.stranger.actor, c.id)).content;
-    assert.equal(openConnection(await openItem(shared, f.stranger.keys.privateKey, f.stranger.keys.publicKey), shared.metadata,
+    assert.equal(openConnection(await openValue(shared, 'connection', f.stranger.keys.privateKey, f.stranger.keys.publicKey), shared.metadata,
       f.method).oauth!.refreshToken, 'new-refresh');
   } finally { await f.close(); }
 });
@@ -160,7 +162,7 @@ test('サービスが更新を断ったら結果を待たずに更新を終え�
     const c = await f.storedConnection();
     await assert.rejects(f.connections.outputs(c.id, c.sources, new AbortController().signal), { code: 'reconnect_required' });
     assert.equal(await f.operations.state(f.delegate.actor, c.id), null);
-    assert.equal((await f.resources.get(c.id)).data.state, 'reconnect');
+    assert.equal(connectionOf(await f.resources.get(c.id))?.state, 'reconnect');
     assert.deepEqual(await f.connections.reconcile(), []);
   } finally { await f.close(); }
 });

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -8,8 +9,8 @@ test('Flyのトークンを暗号化して保存し、選んだ接続だけを�
   const connections = [];
   for (const token of tokens) {
     const saved = await f.saveConnection({ methodId: 'fly:token', name: 'Fly.io', fields: { token } });
-    if (saved.kind !== 'connection') throw new Error('Expected a saved connection.');
-    assert.deepEqual(saved.data.services, [{ id: 'fly', name: 'Fly.io' }]);
+    if (!holdsConnection(saved)) throw new Error('Expected a saved connection.');
+    assert.deepEqual(saved.data.connection.services, [{ id: 'fly', name: 'Fly.io' }]);
     const encrypted = await f.client.read(saved.id);
     assert.equal(JSON.stringify({ saved, content: encrypted.content }).includes(token), false);
     connections.push(saved);

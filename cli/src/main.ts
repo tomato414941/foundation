@@ -11,8 +11,8 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import packageInfo from '../package.json' with { type: 'json' };
-import { Credential, Id, Input, Name, Resource, Sealed } from '../../shared/contracts.js';
-import type { ResourceView } from '../../shared/contracts.js';
+import { Credential, Id, Input, ItemData, Name, Resource, Sealed, holdsConnection } from '../../shared/contracts.js';
+import type { ItemView } from '../../shared/contracts.js';
 import { Session } from '../../shared/session.js';
 import { IdentityKeys, newEncryptionKey, newIdentityKeys, open as openSealed, publicPart, unbase64url, unwrap } from '../../shared/encryption.js';
 import { canonical } from '../../shared/digest.js';
@@ -76,7 +76,7 @@ Options:
   --owner ID             The principal that owns a new item, that connect asks (by default the
                          one delegating to this machine), whose items export writes, or the only
                          one whose things list shows
-  --kind KIND            The kind list shows, such as item or connection (by default every kind)
+  --kind KIND            The kind list shows, such as item or method (by default every kind)
   --needs NAME           Output a requested connection must give, such as RUNPOD_API_KEY (repeatable)
   --method ID            Connection method a request asks for
   --connection ID        Connection to connect again
@@ -373,9 +373,10 @@ async function keep(client: Client, args: Arguments, owner: string) {
   ];
   if (!given.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
   if (new Set(given.map(value => value.name)).size !== given.length) throw new Error('Give each value of the item once.');
-  let existing: Extract<ResourceView, { kind: 'item' }> | undefined;
+  // The values go into the item of that name, which is not one that holds a connection or is an application.
+  let existing: ItemView | undefined;
   for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
-    if (item.kind === 'item' && item.name === name) { existing = item; break; }
+    if (item.kind === 'item' && item.name === name && !item.data.connection && !item.data.application) { existing = item; break; }
   // The values are sealed on this machine for everyone Foundation lists as able to open the item. What the item holds
   // and is not given again is kept, which means opening it here.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
@@ -390,7 +391,7 @@ async function keep(client: Client, args: Arguments, owner: string) {
       ?? (value.hidden ? opened.find(entry => entry.name === value.name)! : value)),
     ...given.filter(value => !held.some(entry => entry.name === value.name)),
   ];
-  await output(await custody.saveItem({ id: existing?.id ?? randomUUID(), ownerId: owner, kind: 'item' }, name, values,
+  await output(await custody.saveItem({ id: existing?.id ?? randomUUID(), ownerId: owner }, name, values,
     { previous }), args);
 }
 
@@ -463,7 +464,7 @@ async function main(argv: string[]) {
       const input = handedOver(operation, method);
       if (!(input.connectionId
         ? (await client.json('/api/resources/' + input.connectionId, {}, Resource)).permissions.includes('update')
-        : (await client.session()).principals.some(principal => principal.id === input.ownerId && principal.createKinds.includes('connection'))))
+        : (await client.session()).principals.some(principal => principal.id === input.ownerId && principal.createKinds.includes('item'))))
         throw new Error('This machine may not make this connection. Finish it signed in as ' + operation.actor.name + '.');
       return finish(operations, await operations.perform({ name: 'connection.connect', input }), !!args.values.wait);
     }
@@ -477,15 +478,15 @@ async function main(argv: string[]) {
     // person only allows it there. Otherwise the owner is asked, and connects the service in a browser.
     const service = args.positionals[0], needs = args.values.needs ?? [];
     const again = args.values.connection ? await client.json('/api/resources/' + Id.parse(args.values.connection), {}, Resource) : null;
-    if (again && again.kind !== 'connection') throw new Error('Choose a connection to connect again.');
+    if (again && !holdsConnection(again)) throw new Error('Choose a connection to connect again.');
     if (!service && !args.values.method && !again) throw new Error('Name a service, such as foundation connect cloudrift.');
     // Values given here make a connection of this machine's own, unless it is made for another owner or again.
     const fields = args.values.field?.length ? await fieldValues(args.values.field) : null;
     const current = await client.session();
     const connectionOwnerId = again ? again.ownerId : fields ? owner : await connectionOwner(client, self, args.values.owner);
     const connectionOwnerView = current.principals.find(principal => principal.id === connectionOwnerId);
-    const mayMake = again ? again.permissions.includes('update') : !!connectionOwnerView?.createKinds.includes('connection');
-    const methodId = args.values.method ?? (again?.kind === 'connection' ? again.data.methodId : undefined);
+    const mayMake = again ? again.permissions.includes('update') : !!connectionOwnerView?.createKinds.includes('item');
+    const methodId = args.values.method ?? again?.data.connection.methodId;
     let chosen = await chooseMethod(client, { service, methodId, needs, making: mayMake && !fields });
     const wanted = needs.length ? needs : connectionMethod(chosen.method).outputs;
     const found = args.values.new || again || fields ? null
@@ -505,13 +506,13 @@ async function main(argv: string[]) {
     }
     if (mayMake && connectionMethod(chosen.method).browserAuthorization) {
       const appId = !connectionMethod(chosen.method).requiresApp ? null
-        : again?.kind === 'connection' && again.data.appId && !args.values.app ? again.data.appId
+        : again?.data.connection.appId && !args.values.app ? again.data.connection.appId
         : await ownerApplication(client, connectionOwnerId, chosen.method, args.values.app);
       if (appId !== undefined) {
         const operations = await operationClient(client);
         const input = connectionInput({ ownerId: connectionOwnerId, method: chosen.method, name: again?.name ?? chosen.method.defaultName,
-          connectionId: again?.id, appId, scopes: args.values.scope ?? (again?.kind === 'connection' ? again.data.scopes : undefined),
-          fields: again?.kind === 'connection' ? again.data.fields : undefined });
+          connectionId: again?.id, appId, scopes: args.values.scope ?? again?.data.connection.scopes,
+          fields: again?.data.connection.fields });
         return finish(operations, await operations.perform({ name: 'connection.connect', input }), !!args.values.wait);
       }
       // Without an application of the owner's to authorize through, the owner is asked for a connection it can make.
@@ -577,7 +578,8 @@ async function main(argv: string[]) {
   if (command === 'read') {
     const id = Id.parse(requireArgument(args.positionals[0], 'Supply the item ID.'));
     const { custody } = await privateClient(client), saved = await custody.read(id);
-    if (saved.kind !== 'item') throw new Error('Choose an item. A connection is used with exec.');
+    const kept = ItemData.parse(saved.content.metadata);
+    if (kept.connection || kept.application) throw new Error('Choose an item of values. A connection is used with exec.');
     const { bytes } = await custody.itemValue(saved.content, args.values.value);
     if (args.values.output) await secureWrite(args.values.output, bytes, !!args.values.force);
     else process.stdout.write(bytes);

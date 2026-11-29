@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -8,8 +9,8 @@ test('CloudRiftのAPIキーを暗号化して保存し、同じ接続を更新�
   const used = async (id: string) =>
     (await f.inputs([{ name: 'CLOUDRIFT_API_KEY', source: { id, output: 'CLOUDRIFT_API_KEY' } }])).environment.CLOUDRIFT_API_KEY;
   const original = await f.saveConnection({ methodId: 'cloudrift:api_key', name: 'CloudRift compute', fields: { token: key } });
-  if (original.kind !== 'connection') throw new Error('Expected a saved connection.');
-  assert.deepEqual(original.data.services, [{ id: 'cloudrift', name: 'CloudRift' }]);
+  if (!holdsConnection(original)) throw new Error('Expected a saved connection.');
+  assert.deepEqual(original.data.connection.services, [{ id: 'cloudrift', name: 'CloudRift' }]);
   const encrypted = await f.client.read(original.id);
   assert.equal(JSON.stringify({ original, content: encrypted.content }).includes(key), false);
   assert.equal(await used(original.id), key);

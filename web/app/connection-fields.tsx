@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { applicationOf } from '../../shared/contracts';
 import { useTranslation } from 'react-i18next';
 import type { CatalogConnectionMethod, ResourceView } from '../../shared/contracts';
 import type { AppState } from '../../shared/connections';
@@ -50,7 +51,7 @@ export function ServiceFields({ method, fields, defaults = {}, existing, appMate
     preparedFields[field.name] ?? fieldValues[field.name] ?? defaults[field.name] ?? field.defaultValue ?? '']));
   return fields.filter(field => activeConnectionField(field, values)).map(field => {
     const label = i18n.language === 'ja' ? serviceLabels[`${service}.${method.kind}.${field.name}.label`] ?? field.label : field.label;
-    const value = preparedFields[field.name] || fieldValues[field.name] || (existing?.kind === 'app' ? appMaterial?.fields[field.name] : '') || defaults[field.name] || field.defaultValue || '';
+    const value = preparedFields[field.name] || fieldValues[field.name] || (applicationOf(existing) ? appMaterial?.fields[field.name] : '') || defaults[field.name] || field.defaultValue || '';
     const choiceLabel = (choice: NonNullable<ConnectionField['choices']>[number]) => i18n.language === 'ja'
       ? serviceLabels[`${service}.${method.kind}.${field.name}.${choice.value}.label`] ?? choice.label : choice.label;
     if (preparedFields[field.name]) return <div key={field.name}>

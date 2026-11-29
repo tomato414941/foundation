@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { CatalogMethod, Resource, listOf } from '../../../shared/contracts';
+import { CatalogMethod, Resource, applicationOf, listOf } from '../../../shared/contracts';
 import type { CatalogConnectionMethod } from '../../../shared/contracts';
 import type { OperationCall } from '../../../shared/operations';
 import type { ConnectionState } from '../../../shared/connections';
@@ -20,17 +20,18 @@ async function load(invocation: OperationCall) {
   const ownerId = String(invocation.input.ownerId);
   const [methods, owned, shared, connection] = await Promise.all([
     api('/connection-methods', {}, listOf(CatalogMethod)),
-    connecting ? api('/principals/' + ownerId + '/resources?kind=app&limit=200', {}, listOf(Resource))
+    connecting ? api('/principals/' + ownerId + '/resources?holding=application&limit=200', {}, listOf(Resource))
       .catch(error => { if (error instanceof ApiFailure && error.status === 403) return { items: [] }; throw error; }) : { items: [] },
     connecting ? api('/resources/shared', {}, listOf(Resource)) : { items: [] },
     connecting && invocation.input.connectionId ? api('/resources/' + invocation.input.connectionId, {}, Resource) : null,
   ]);
   const method = methods.items.find(item => item.id === invocation.input.methodId);
   const preparedFields = invocation.input.fields as Record<string, string> | undefined;
-  const apps = [...new Map([...owned.items, ...shared.items].filter(item => item.kind === 'app' &&
-    item.data.methodId === invocation.input.methodId && item.permissions.includes('reveal') &&
-    Object.entries(preparedFields ?? {}).every(([name, value]) => !value || item.data.fields[name] === value))
-    .map(item => [item.id, item])).values()];
+  const apps = [...new Map([...owned.items, ...shared.items].filter(item => {
+    const registered = applicationOf(item);
+    return !!registered && registered.methodId === invocation.input.methodId && item.permissions.includes('reveal') &&
+      Object.entries(preparedFields ?? {}).every(([name, value]) => !value || registered.fields[name] === value);
+  }).map(item => [item.id, item])).values()];
   const initial = connecting && connection ? connectionInitialValues(await (await custodyClient()).connection(connection.id)) : undefined;
   return { ...base, method, apps, connection, initial };
 }

@@ -23,9 +23,9 @@ export default function Home() {
     <Page
       title={principal.name}
       actions={
-        principal.createKinds.includes('connection') ? (
+        principal.createKinds.includes('item') ? (
           <Button variant="default" asChild>
-            <Link to={prefix + '/services/new'}>{t('connect')}</Link>
+            <Link to={prefix + '/items/new?as=connection'}>{t('connect')}</Link>
           </Button>
         ) : null
       }
@@ -36,7 +36,7 @@ export default function Home() {
           <Link to={prefix + '/definitions'}>{t('definitions')}</Link>
         </Button>
         <Button variant="ghost" asChild>
-          <Link to={prefix + '/apps'}>{t('apps')}</Link>
+          <Link to={prefix + '/methods'}>{t('methods')}</Link>
         </Button>
       </div>
     </Page>

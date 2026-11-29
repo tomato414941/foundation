@@ -6,12 +6,10 @@ import { useState } from 'react';
 import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { LoaderFunctionArgs, ActionFunctionArgs } from 'react-router';
-import { CatalogEntry, CatalogMethod, Resource, listOf } from '../../shared/contracts';
-import type { CatalogConnectionMethod } from '../../shared/contracts';
-import { decode } from '../../shared/encryption';
+import { CatalogEntry, CatalogMethod, Resource, applicationOf, connectionOf, listOf } from '../../shared/contracts';
+import type { CatalogConnectionMethod, ResourceKindName, ResourceView } from '../../shared/contracts';
 import { AppMaterial } from '../../shared/connections';
 import type { ConnectionState } from '../../shared/connections';
-import { isProtected } from '../../shared/protected';
 import { actionResult, api, ApiFailure, formText, jsonField, session, upload } from './api';
 import { requireKeys } from './keys';
 import { operationClient, custodyClient } from './custody';
@@ -23,14 +21,26 @@ import { useWorkspace } from './routes/workspace';
 import { connectionKeyLabel, connectionMethodName } from './connection-method-labels';
 import { connectionMethod } from '../../shared/connection-methods';
 import { connectionSubmission } from './operation-forms/connections';
+// What the form makes: an item's values, a connection to a service that an item holds, an application registered at a
+// service, or one of the other kinds. An item there is says which it is; a new one is asked for with "as".
+type Making = ResourceKindName | 'connection' | 'app';
+function making(section: string | undefined, resource: ResourceView | null, as: string | null): Making {
+  const kind = resourceKind(section);
+  if (kind !== 'item') return kind;
+  if (resource) return connectionOf(resource) ? 'connection' : applicationOf(resource) ? 'app' : 'item';
+  return as === 'connection' ? 'connection' : as === 'application' ? 'app' : 'item';
+}
 export async function formLoader({ params, request }: LoaderFunctionArgs) {
-  const kind = resourceKind(params.section);
   const query = new URL(request.url).searchParams;
   const id = params.id ?? query.get('connection');
-  const ownedItems = async (resourceKind: string) => {
+  const resource = id ? await api('/resources/' + id, { signal: request.signal }, Resource) : null;
+  if (resource && (resource.ownerId !== params.owner || resource.kind !== resourceKind(params.section)))
+    throw new Response('Not found', { status: 404 });
+  const kind = making(params.section, resource, query.get('as'));
+  const ownedItems = async (holding: 'connection' | 'application') => {
     try {
       return await api(
-        `/principals/${params.owner}/resources?kind=${resourceKind}&limit=200`,
+        `/principals/${params.owner}/resources?holding=${holding}&limit=200`,
         { signal: request.signal },
         listOf(Resource),
       );
@@ -40,7 +50,6 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     }
   };
   const [
-    resource,
     catalog,
     apps,
     sessionData,
@@ -48,11 +57,10 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     connections,
     shared,
   ] = await Promise.all([
-    id ? api('/resources/' + id, { signal: request.signal }, Resource) : null,
     ['connection', 'app'].includes(kind)
       ? api('/catalog', { signal: request.signal }, listOf(CatalogEntry))
       : null,
-    kind === 'connection' ? ownedItems('app') : null,
+    kind === 'connection' ? ownedItems('application') : null,
     session(request),
     ['connection', 'app'].includes(kind)
       ? api('/connection-methods', { signal: request.signal }, listOf(CatalogMethod))
@@ -62,8 +70,6 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
       ? api('/resources/shared', { signal: request.signal }, listOf(Resource))
       : null,
   ]);
-  if (resource && (resource.ownerId !== params.owner || resource.kind !== kind))
-    throw new Response('Not found', { status: 404 });
   // The values of an item as its form shows them: a hidden one that is not text is kept as it is unless replaced.
   let itemValues: Array<{ name: string; hidden: boolean; text: string; binary: boolean }> = [];
   let appMaterial: ReturnType<typeof AppMaterial.parse> | null = null;
@@ -71,22 +77,22 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
   let connection: ReturnType<typeof connectionInitialValues> | undefined;
   // Not sealed for this identity's key, an item's value cannot be shown and is entered again; where it is used stays.
   let replaced = false;
-  if (resource && isProtected(resource.kind)) {
+  if (resource?.kind === 'item') {
     const client = await custodyClient(), item = await client.latest(resource.id);
     replaced = !item.opens;
-    if (resource.kind === 'app' && !replaced) appMaterial = AppMaterial.parse(JSON.parse(decode(await client.reveal(resource.id))));
-    if (resource.kind === 'connection' && replaced) {
-      const methodId = resource.data.methodId;
+    if (kind === 'app' && !replaced) appMaterial = await client.application(item.content);
+    if (kind === 'connection' && replaced) {
+      const methodId = connectionOf(resource)?.methodId;
       pinnedMethod = methods?.items.find(method => method.id === methodId) ?? null;
     }
-    if (resource.kind === 'connection' && !replaced) {
+    if (kind === 'connection' && !replaced) {
       const state = await client.connection(resource.id);
       pinnedMethod = methods?.items.find(method => method.id === state.methodId) ?? { ...state.method, id: state.methodId, builtin: false, availability: 'ready', defaultName: state.method.name,
         registration: { kind: connectionMethod(state.method).browserAuthorization ? 'authorization' : 'input', device: 'browser', browserExchange: 'unknown', tokenAlternatives: [] } };
       connection = connectionInitialValues(state);
     }
   }
-  if (resource?.kind === 'item') {
+  if (resource && kind === 'item' && resource.kind === 'item') {
     const client = await custodyClient(sessionData.principal!.id);
     const opened = replaced ? [] : await client.values((await client.read(resource.id)).content);
     itemValues = resource.data.values.map(value => {
@@ -104,7 +110,7 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     apps: [
       ...new Map(
         [...(apps?.items ?? []), ...(shared?.items ?? [])]
-          .filter((item) => item.kind === 'app')
+          .filter((item) => applicationOf(item))
           .map((item) => [item.id, item]),
       ).values(),
     ],
@@ -112,7 +118,7 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     connections: [
       ...new Map(
         [...(connections?.items ?? []), ...(shared?.items ?? [])]
-          .filter((item) => item.kind === 'connection' && item.permissions.includes('reveal'))
+          .filter((item) => connectionOf(item) && item.permissions.includes('reveal'))
           .map((item) => [item.id, item]),
       ).values(),
     ],
@@ -128,11 +134,13 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
 export async function formAction({ params, request }: ActionFunctionArgs) {
   return actionResult(async () => {
     const form = await request.formData();
-    const kind = resourceKind(params.section);
     const owner = params.owner!;
     const name = formText(form, 'name');
     const back = `/p/${owner}/${params.section}`;
     const existing = params.id ? await api('/resources/' + params.id, {}, Resource) : null;
+    // The form says what it makes, as its page was opened.
+    const asked = formText(form, 'making');
+    const kind = making(params.section, existing, asked === 'app' ? 'application' : asked);
     const version = Number(formText(form, 'version'));
     if (kind === 'connection') {
       await requireKeys();
@@ -214,7 +222,7 @@ export default function ResourceForm() {
   const existing = data.resource;
   const back = existing
     ? resourcePath(existing)
-    : `/p/${principal.id}/${sectionFor(data.kind)}`;
+    : `/p/${principal.id}/${data.kind === 'connection' || data.kind === 'app' ? 'items' : sectionFor(data.kind)}`;
   const eligibleMethods = data.methods.filter((item) => data.kind !== 'app' || connectionMethod(item).requiresApp);
   const preferred = (methods: CatalogConnectionMethod[]) =>
     methods.find(method => method.id === 'http:bearer') ??
@@ -222,19 +230,19 @@ export default function ResourceForm() {
       !connectionMethod(method).requiresApp) ??
     methods.find(method => method.registration.device === 'browser' && !connectionMethod(method).requiresApp) ??
     methods.find(method => method.registration.device === 'browser') ?? methods[0];
+  const held = connectionOf(existing), registered = applicationOf(existing);
   const [serviceId, setServiceId] = useState(
-    existing?.kind === 'connection'
-      ? (existing.data.services[0]?.id ?? '')
-      : existing?.kind === 'app'
+    held
+      ? (held.services[0]?.id ?? '')
+      : registered
         ? (data.catalog.find((item) =>
-            Object.values(item.methods).some((method) => method.id === existing.data.methodId),
+            Object.values(item.methods).some((method) => method.id === registered.methodId),
           )?.id ?? '')
         : (data.serviceId ?? (data.methodId ? data.catalog.find(item =>
             Object.values(item.methods).some(method => method.id === data.methodId))?.id ?? '' : '')),
   );
   const service = data.catalog.find((item) => item.id === serviceId);
-  const initialMethod = existing && (existing.kind === 'connection' || existing.kind === 'app')
-    ? existing.data.methodId : data.methodId;
+  const initialMethod = held?.methodId ?? registered?.methodId ?? data.methodId;
   const [targetId, setTargetId] = useState(service?.targets?.find(target =>
     target.methods.some(key => service.methods[key]?.id === initialMethod))?.id ?? service?.targets?.[0]?.id ?? '');
   const targets = service?.targets?.filter(target => target.methods.some(key =>
@@ -250,19 +258,17 @@ export default function ResourceForm() {
           Object.values(item.methods).some(candidate => candidate.id === method.id)));
   const methods = offered(service, target?.id);
   const [methodId, setMethodId] = useState(
-    existing && (existing.kind === 'connection' || existing.kind === 'app')
-      ? existing.data.methodId
-      : (data.methodId ?? preferred(methods)?.id ?? ''),
+    held?.methodId ?? registered?.methodId ?? data.methodId ?? preferred(methods)?.id ?? '',
   );
   const method = eligibleMethods.find((item) => item.id === methodId) ?? data.pinnedMethod ?? undefined;
   const [fileName, setFileName] = useState('');
   const [values, setValues] = useState(() => (data.itemValues.length ? data.itemValues
     : [{ name: 'value', hidden: true, text: '', binary: false }]).map((value, key) => ({ ...value, key })));
   const matchingApps = data.apps.filter(
-    (item) => item.kind === 'app' && item.data.methodId === methodId && item.permissions.includes('reveal'),
+    (item) => applicationOf(item)?.methodId === methodId && item.permissions.includes('reveal'),
   );
   const existingConnections = data.connections.filter(
-    (item) => item.kind === 'connection' && item.data.methodId === methodId,
+    (item) => connectionOf(item)?.methodId === methodId,
   );
   const methodUnavailable =
     data.kind === 'connection' &&
@@ -282,8 +288,8 @@ export default function ResourceForm() {
       maxLength={200}
     />
   );
-  const keyLabel = existing?.kind === 'connection' && method?.kind === 'token' && method.id === existing.data.methodId
-    ? connectionKeyLabel(existing.data.methodName) : undefined;
+  const keyLabel = held && method?.kind === 'token' && method.id === held.methodId
+    ? connectionKeyLabel(held.methodName) : undefined;
   const keyTitle = keyLabel ? t('changeConnectionKey', { keyName: t(keyLabel) }) : undefined;
   if (keyTitle && existing && method?.kind === 'token' && !methodUnavailable && service && methods.length === 1 && targets.length <= 1 &&
       method.config.fields.length === 1 && method.config.fields[0]?.secret) return (
@@ -292,6 +298,7 @@ export default function ResourceForm() {
       {data.replaced && <Notice tone="warning">{t('errors.not_sealed_for_key')}</Notice>}
       <Form method="post" className="grid gap-4">
         <input type="hidden" name="connectionId" value={existing.id} />
+        <input type="hidden" name="making" value={data.kind} />
         <input type="hidden" name="methodId" value={method.id} />
         <ServiceFields method={method} fields={method.config.fields} existing={existing} appMaterial={null}
           reusableFields={data.connection?.reusableFields} />
@@ -321,7 +328,8 @@ export default function ResourceForm() {
       <Form method="post" encType="multipart/form-data">
         <div className="flex min-w-0 flex-col gap-6">
           <input type="hidden" name="version" value={existing?.version ?? ''} />
-          {existing?.kind === 'connection' && (
+          <input type="hidden" name="making" value={data.kind} />
+          {existing && held && (
             <input type="hidden" name="connectionId" value={existing.id} />
           )}
             <>
@@ -377,7 +385,7 @@ export default function ResourceForm() {
                   <SelectField
                     label={t('service')}
                     value={serviceId || 'none'}
-                    disabled={!!existing && !(existing.kind === 'connection' && !existing.data.services.length)}
+                    disabled={!!existing && !(held && !held.services.length)}
                     onValueChange={(value) => {
                       const selectedId = value === 'none' ? '' : value;
                       setServiceId(selectedId);
@@ -444,7 +452,7 @@ export default function ResourceForm() {
                   )}
                   <ConnectionFields key={methodId} purpose={data.kind === 'app' ? 'app' : 'connection'}
                     method={method} existing={existing} appMaterial={data.appMaterial} apps={matchingApps} reusableFields={data.connection?.reusableFields}
-                    appSetupUrl={method ? `/p/${principal.id}/apps/new?method=${encodeURIComponent(method.id)}&service=${encodeURIComponent(serviceId)}` : undefined} />
+                    appSetupUrl={method ? `/p/${principal.id}/items/new?as=application&method=${encodeURIComponent(method.id)}&service=${encodeURIComponent(serviceId)}` : undefined} />
                 </Panel>
               )}
               <ConnectionPreparation method={data.kind === 'connection' ? method : undefined}

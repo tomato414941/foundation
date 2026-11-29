@@ -1,5 +1,5 @@
 import { Form, Link, useLoaderData, useSearchParams, useParams } from 'react-router';
-import { Plus, Search } from 'lucide-react';
+import { Link2, Plus, Search } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Notice } from '../components';
@@ -14,7 +14,7 @@ import { useWorkspace } from './workspace';
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
   const search = new URL(request.url).searchParams;
   const query = new URLSearchParams({ kind: resourceKind(params.section), limit: '50' });
-  if (params.section === 'services') query.set('includeOwned', 'true');
+  if (params.section === 'items') query.set('includeOwned', 'true');
   for (const key of ['query', 'after']) if (search.has(key)) query.set(key, search.get(key)!);
   return api(
     `/principals/${params.owner}/resources?${query}`,
@@ -27,7 +27,7 @@ export default function ResourceList() {
   const data = useLoaderData<typeof clientLoader>();
   const { principal, session } = useWorkspace();
   const [search] = useSearchParams();
-  const { section = 'services' } = useParams();
+  const { section = 'items' } = useParams();
   const available = section === 'storage' ? session.features.storage : true;
   return (
     <Page
@@ -35,12 +35,22 @@ export default function ResourceList() {
       actions={
         available &&
         principal.createKinds.includes(resourceKind(section)) && (
-          <Button asChild>
-            <Link to="new">
-              <Plus className="size-4" />
-              {t(section === 'services' ? 'connect' : section === 'storage' ? 'upload' : 'create')}
-            </Link>
-          </Button>
+          <>
+            {section === 'items' && (
+              <Button asChild variant="outline">
+                <Link to="new?as=connection">
+                  <Link2 className="size-4" />
+                  {t('connect')}
+                </Link>
+              </Button>
+            )}
+            <Button asChild>
+              <Link to="new">
+                <Plus className="size-4" />
+                {t(section === 'storage' ? 'upload' : 'create')}
+              </Link>
+            </Button>
+          </>
         )
       }
     >
@@ -68,16 +78,13 @@ export default function ResourceList() {
       <ResourceTable items={data.items} search={!!search.get('query')} ownerId={principal.id}
         ownerNames={Object.fromEntries(session.principals.map(item => [item.id, item.name]))} />
       <Paging next={data.next} search={search} />
-      {section === 'services' && (
+      {section === 'items' && (
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="ghost">
             <Link to={'/p/' + principal.id + '/definitions'}>{t('definitions')}</Link>
           </Button>
           <Button asChild variant="ghost">
             <Link to={'/p/' + principal.id + '/methods'}>{t('methods')}</Link>
-          </Button>
-          <Button asChild variant="ghost">
-            <Link to={'/p/' + principal.id + '/apps'}>{t('apps')}</Link>
           </Button>
         </div>
       )}

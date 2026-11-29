@@ -6,27 +6,30 @@ import type { Client } from './client.js';
 type Kind = z.infer<typeof ResourceKind>;
 const identity = z.object({ name: z.string() });
 
-// What a principal holds, page by page, narrowed to a kind or to names that contain the query.
-export async function* heldBy(client: Client, owner: string, narrow: { kind?: Kind; query?: string } = {}): AsyncGenerator<ResourceView> {
+// What a principal holds, page by page, narrowed to a kind, to names that contain the query, or to the items that hold a
+// connection or are applications.
+export async function* heldBy(client: Client, owner: string,
+  narrow: { kind?: Kind; query?: string; holding?: 'connection' | 'application' } = {}): AsyncGenerator<ResourceView> {
   let after: string | null = null;
   do {
     const page: { items: ResourceView[]; next: string | null } = await client.json('/api/principals/' + owner + '/resources?' +
       new URLSearchParams({ limit: '200', ...(narrow.kind ? { kind: narrow.kind } : {}), ...(narrow.query ? { query: narrow.query } : {}),
+        ...(narrow.holding ? { holding: narrow.holding } : {}),
         ...(after ? { after } : {}) }), {}, listOf(Resource));
     yield* page.items;
     after = page.next;
   } while (after);
 }
 
-// What a command needs to name a thing and choose what it gives. Values stay out.
+// What a command needs to name a thing and choose what it gives: an item's values by name, or the services and outputs
+// of the connection it holds. Values stay out.
 function line(resource: ResourceView, owner: string) {
   const named = { id: resource.id, kind: resource.kind, name: resource.name, owner };
-  switch (resource.kind) {
-    case 'item': return { ...named, values: resource.data.values.map(value => value.name) };
-    case 'connection': return { ...named, services: resource.data.services.map(service => service.name),
-      outputs: resource.data.outputs, state: resource.data.state };
-    default: return named;
-  }
+  if (resource.kind !== 'item') return named;
+  const { connection, application, values } = resource.data;
+  if (connection) return { ...named, services: connection.services.map(service => service.name), outputs: connection.outputs,
+    state: connection.state };
+  return application ? { ...named, application: application.methodId } : { ...named, values: values.map(value => value.name) };
 }
 
 // Everything this machine may read: what each principal it may read holds and what others let it read, or what one

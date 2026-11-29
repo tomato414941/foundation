@@ -1,9 +1,8 @@
-import { AppMaterial } from '../shared/connections.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { Resource, listOf } from '../shared/contracts.js';
+import { Resource, listOf, holdsConnection } from '../shared/contracts.js';
 import type { JsonValue } from '../shared/contracts.js';
 import { OperationKind, OperationView, RequestView } from '../shared/operations.js';
 import { OperationClient } from '../shared/operation-client.js';
@@ -91,7 +90,7 @@ test('依頼でOVHのIDとSecretを暗号化して保存し、アプリの保存
   const saved = await f.operations.continue(connect, { clientSecret: 'ovh-service-secret' });
   if (!('kind' in saved) || saved.kind !== 'saved') throw new Error('Expected saved credentials.');
   const material = await f.client.connection(saved.resource.id);
-  const app = AppMaterial.parse(JSON.parse(decode(await f.client.reveal(material.appId!))));
+  const app = await f.client.application((await f.client.read(material.appId!)).content);
   assert.equal(app.clientId, 'ovh-service-account'); assert.equal(app.clientSecret, 'ovh-service-secret');
   const completed = await sender.json('/api/operations/' + connect, {}, OperationView);
   assert.equal(completed.state, 'succeeded'); assert.equal((completed.result as { id: string }).id, saved.resource.id);
@@ -119,9 +118,9 @@ test('依頼された接続の設定を保ったまま足りない設定を補�
   const altered = ConnectionMaterial.parse({ format: 3, methodId: 'zendesk:token', method: await f.method('zendesk:token'),
     generation: crypto.randomUUID(), appId: null, appGeneration: null,
     fields: { subdomain: 'other', email: 'owner@example.com', token: 'private-token' } });
-  await assert.rejects(f.client.save({ id: crypto.randomUUID(), ownerId: f.owner.actor.id, kind: 'connection' }, 'Support account',
-    sealedConnection(altered), {
-    metadata: await connectionMetadata(altered), labels: connectionLabels(altered),
+  await assert.rejects(f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, 'Support account',
+    sealedConnection(altered), await connectionMetadata(altered), {
+    labels: connectionLabels(altered),
     commit: async write => {
       const committed = await f.operations.commit(configured, write as unknown as JsonValue);
       return f.client.api.json('/api/resources/' + (committed.result as { id: string }).id, {}, Resource);
@@ -129,10 +128,10 @@ test('依頼された接続の設定を保ったまま足りない設定を補�
   }), { code: 'operation_changed' });
   assert.equal((await f.operations.get(id)).state, 'failed');
   const result = await f.operations.continue(id, { fields: { token: 'private-token' } });
-  if (!('kind' in result) || result.kind !== 'saved' || result.resource.kind !== 'connection') throw new Error('Expected a saved connection.');
-  assert.deepEqual(result.resource.data.fields, { subdomain: 'workspace', email: 'owner@example.com' });
+  if (!('kind' in result) || result.kind !== 'saved' || !holdsConnection(result.resource)) throw new Error('Expected a saved connection.');
+  assert.deepEqual(result.resource.data.connection.fields, { subdomain: 'workspace', email: 'owner@example.com' });
   assert.equal((await f.operations.get(id)).state, 'succeeded');
-  assert.equal(JSON.parse(decode(await f.client.reveal(result.resource.id))).fields.token, 'private-token');
+  assert.equal(JSON.parse(decode(await f.client.value((await f.client.read(result.resource.id)).content, 'connection'))).fields.token, 'private-token');
 });
 
 test('操作が失敗しても承認を保ち、承認者が同じ操作をやり直すと結果を更新する', async t => {

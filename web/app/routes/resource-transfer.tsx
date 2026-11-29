@@ -4,7 +4,7 @@ import { Notice } from '../components';
 import { Form, redirect, useLoaderData, useActionData } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/resource-transfer';
-import { Resource } from '../../../shared/contracts';
+import { Resource, connectionOf } from '../../../shared/contracts';
 import { transferResource } from '../../../shared/client';
 import { actionResult, api, formText } from '../api';
 import { custodyClient } from '../custody';
@@ -30,7 +30,7 @@ export default function Transfer() {
   const result = useActionData<typeof clientAction>();
   const { t } = useTranslation();
   const { session } = useWorkspace();
-  if (item.kind === 'connection') return <Page title={t('transfer')} narrow
+  if (connectionOf(item)) return <Page title={t('transfer')} narrow
     back={{ to: resourcePath(item), label: item.name }}>
     <ErrorNotice error={result && 'error' in result ? result.error : null} />
     <Form method="post" className="grid gap-4">

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -8,8 +9,8 @@ test('Vercelのトークンを暗号化して保存し、再接続で更新し�
   assert.equal(service.name, 'Vercel');
   assert.equal(service.methods.token!.availability, 'ready');
   const first = await f.saveConnection({ methodId: service.methods.token!.id, fields: { token: 'first-vercel-token' } });
-  if (first.kind !== 'connection') throw new Error('Expected a saved connection.');
-  assert.deepEqual(first.data.services, [{ id: 'vercel', name: 'Vercel' }]);
+  if (!holdsConnection(first)) throw new Error('Expected a saved connection.');
+  assert.deepEqual(first.data.connection.services, [{ id: 'vercel', name: 'Vercel' }]);
   const updated = await f.saveConnection({ methodId: 'vercel:token', connectionId: first.id,
     fields: { token: 'updated-vercel-token' } });
   assert.equal(updated.id, first.id);

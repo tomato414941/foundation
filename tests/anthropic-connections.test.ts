@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -9,8 +10,8 @@ test('Anthropicの通常キーとAdminキーを暗号化して保存し、更新
     ['api_key', 'token', 'ANTHROPIC_API_KEY'], ['admin_key', 'adminKey', 'ANTHROPIC_ADMIN_KEY'],
   ] as const) {
     const original = await f.saveConnection({ methodId: 'anthropic:' + method, fields: { [field]: 'old-key' } });
-    if (original.kind !== 'connection') throw new Error('Expected a saved connection.');
-    assert.deepEqual(original.data.services, [{ id: 'anthropic', name: 'Anthropic' }]);
+    if (!holdsConnection(original)) throw new Error('Expected a saved connection.');
+    assert.deepEqual(original.data.connection.services, [{ id: 'anthropic', name: 'Anthropic' }]);
     const updated = await f.saveConnection({ methodId: 'anthropic:' + method, connectionId: original.id,
       fields: { [field]: 'updated-' + method } });
     assert.equal(updated.id, original.id);

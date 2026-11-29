@@ -1,10 +1,10 @@
 import { AppSave, ConnectService } from '../operations.js';
-import { CatalogMethod, Id, Resource, listOf } from '../contracts.js';
+import { ApplicationMetadata, CatalogMethod, Id, Resource, listOf } from '../contracts.js';
 import type { JsonValue } from '../contracts.js';
 import { canonical } from '../digest.js';
 import { AppMaterial, connectionLabels, connectionMetadata, requiresApp, sealedConnection } from '../connections.js';
 import { suppliedConnectionFields, visibleConnectionFields } from '../connection-fields.js';
-import { decode, encode } from '../encryption.js';
+import { encode } from '../encryption.js';
 import { catalogDefinition, connectionMethod, selectScopes } from '../connection-methods.js';
 import { registrationMaterial, registrationApplication } from '../connection-registration.js';
 import type { KeyholderPlan, OperationResultView, PrivateOperationInput } from '../operation-client.js';
@@ -26,8 +26,8 @@ class ConnectionOperations {
     let fields = visibleConnectionFields(definitions, material.fields ?? {});
     if (name === 'connection.connect' && input.appId) {
       const app = await this.client.custody.api.json('/api/resources/' + Id.parse(input.appId), {}, Resource);
-      if (app.kind !== 'app') throw new Error('Choose a connection application.');
-      fields = { ...app.data.fields, ...fields };
+      if (app.kind !== 'item' || !app.data.application) throw new Error('Choose a connection application.');
+      fields = { ...app.data.application.fields, ...fields };
     }
     const prepared = input.fields as Record<string, string> | undefined;
     const completed = suppliedConnectionFields(definitions, prepared ?? {}, fields);
@@ -41,20 +41,19 @@ class ConnectionOperations {
     const destination = AppSave.parse(input);
     const previous = destination.resourceId ? await this.client.custody.latest(destination.resourceId) : undefined;
     if (previous && previous.version !== destination.version) throw new Error('This item changed. Reload it before saving.');
-    let bytes: Uint8Array, metadata: Record<string, JsonValue> | undefined;
     const application = AppSave.parse(input);
     // What this device cannot open of the application is entered again.
-    const old = previous?.opens ? AppMaterial.parse(JSON.parse(decode(await this.client.custody.open(previous.content)))) : null;
+    const old = previous?.opens ? await this.client.custody.application(previous.content) : null;
     const method = await this.method(application.methodId);
     const fields = suppliedConnectionFields(method.kind === 'aws' ? [] : method.config.fields, application.fields ?? {}, material.fields ?? {});
     const same = old && old.methodId === application.methodId && old.clientId === application.clientId && canonical(old.fields) === canonical(fields);
     const app = AppMaterial.parse({ format: 1, methodId: application.methodId, clientId: application.clientId, fields,
       generation: same ? old.generation : crypto.randomUUID(),
       ...(material.clientSecret || old?.clientSecret ? { clientSecret: material.clientSecret || old?.clientSecret } : {}) });
-    bytes = encode(canonical(app)); metadata = { methodId: app.methodId, clientId: app.clientId, generation: app.generation,
-      fields: visibleConnectionFields(method.kind === 'aws' ? [] : method.config.fields, fields) };
-    const resource = await this.client.custody.save({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId,
-      kind: 'app' }, destination.name, bytes, { previous, metadata,
+    const metadata = ApplicationMetadata.parse({ methodId: app.methodId, clientId: app.clientId, generation: app.generation,
+      fields: visibleConnectionFields(method.kind === 'aws' ? [] : method.config.fields, fields) });
+    const resource = await this.client.custody.saveApplication({ id: destination.resourceId ?? crypto.randomUUID(),
+      ownerId: destination.ownerId }, destination.name, encode(canonical(app)), metadata, { previous,
       commit: async write => Resource.parse((await this.client.commit(plan, write as unknown as JsonValue)).result) });
     return { kind: 'saved' as const, resource, operationId: id };
   }
@@ -85,13 +84,13 @@ class ConnectionOperations {
       const previous = connection.connectionId ? await this.client.custody.latest(connection.connectionId) : undefined;
       const old = previous?.opens ? await this.client.custody.connection(connection.connectionId!) : undefined;
       const app = registrationApplication({ methodId: connection.methodId, method, appId,
-        app: appId ? AppMaterial.parse(JSON.parse(decode(await this.client.custody.reveal(appId)))) : null });
+        app: appId ? await this.client.custody.application((await this.client.custody.read(appId)).content) : null });
       const state = registrationMaterial({ methodId: connection.methodId, method, appId: appId ?? null, app,
         fields: suppliedConnectionFields(connectionMethod(method).fields, connection.fields ?? {}, material.fields ?? {}),
         scopes: method.kind === 'oauth' ? selectScopes(method.config.scopes, connection.scopes) : [], aws: material.aws }, old);
-      const resource = await this.client.custody.save({ id: connection.connectionId ?? crypto.randomUUID(), ownerId: connection.ownerId,
-        kind: 'connection' }, connection.name ?? method.name, sealedConnection(state),
-        { previous, metadata: await connectionMetadata(state), labels: connectionLabels(state),
+      const resource = await this.client.custody.saveConnection({ id: connection.connectionId ?? crypto.randomUUID(),
+        ownerId: connection.ownerId }, connection.name ?? method.name, sealedConnection(state), await connectionMetadata(state),
+        { previous, labels: connectionLabels(state),
           commit: async write => {
             const made = await this.client.commit(plan, write as unknown as JsonValue);
             return this.client.custody.api.json('/api/resources/' + Id.parse((made.result as { id?: unknown } | null)?.id), {}, Resource);

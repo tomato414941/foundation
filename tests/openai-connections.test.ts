@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
-import { Resource, ServiceInputDefinition } from '../shared/contracts.js';
+import { Resource, ServiceInputDefinition, holdsConnection } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
 
 test('同じ所有者が同名のOpenAI接続を複数保存し、選んだキーだけを更新して使用する', async t => {
@@ -57,15 +57,15 @@ test('OpenAIの保存済みキーを組込み方式に移し、同じ接続と�
     name: original.name, fields: { token: '', projectId: 'proj_saved', organizationId: '' } });
   assert.equal(migrated.id, original.id);
   const current = await f.client.read(migrated.id);
-  assert.deepEqual(current.content.sealed.recipients.map(recipient => recipient.header.kid).sort(),
+  assert.deepEqual(current.content.values[0]!.sealed.recipients.map(recipient => recipient.header.kid).sort(),
     (await Promise.all([f.owner, f.delegate].map(person => thumbprint(person.keys.publicKey)))).sort());
   await f.context.resources.delete(f.owner.actor, await f.context.resources.get(service.id));
   await f.context.resources.delete(f.owner.actor, await f.context.resources.get(custom.id));
   const saved = await f.client.api.json('/api/resources/' + original.id, {}, Resource);
-  assert.equal(saved.kind, 'connection');
-  if (saved.kind !== 'connection') return;
-  assert.equal(saved.data.methodId, 'openai:api_key');
-  assert.deepEqual(saved.data.services, [{ id: 'openai', name: 'OpenAI' }]);
+  assert.ok(holdsConnection(saved));
+  if (!holdsConnection(saved)) return;
+  assert.equal(saved.data.connection.methodId, 'openai:api_key');
+  assert.deepEqual(saved.data.connection.services, [{ id: 'openai', name: 'OpenAI' }]);
   assert.equal((await f.http(saved.id, 'OPENAI_API_KEY', 'https://api.openai.com/v1/models'))?.ok, true);
   assert.equal(f.requests.at(-1)!.headers.authorization, 'Bearer saved-openai-key');
 });

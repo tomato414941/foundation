@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -7,9 +8,9 @@ test('Prime IntellectのAPIキーを暗号化して保存し、APIキーとAPI�
   t.after(f.close);
   const token = 'private-prime-test-key';
   const connection = await f.saveConnection({ methodId: 'prime:token', fields: { token } });
-  assert.equal(connection.kind, 'connection');
-  if (connection.kind !== 'connection') return;
-  assert.deepEqual(connection.data.services, [{ id: 'prime', name: 'Prime Intellect' }]);
+  assert.ok(holdsConnection(connection));
+  if (!holdsConnection(connection)) return;
+  assert.deepEqual(connection.data.connection.services, [{ id: 'prime', name: 'Prime Intellect' }]);
   const stored = await f.client.read(connection.id);
   assert.equal(JSON.stringify({ connection, content: stored.content }).includes(token), false);
   const used = await f.inputs(['PRIME_API_KEY', 'PRIME_API_BASE_URL'].map(name => ({ name, source: { id: connection.id, output: name } })));

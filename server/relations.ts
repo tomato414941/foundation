@@ -9,7 +9,6 @@ import type { KeyUpdates } from './key-sharing.js';
 import { Relation, RelationInput } from '../shared/contracts.js';
 import type { RelationQuery, ResourceKindName } from '../shared/contracts.js';
 import type { z } from 'zod';
-import { isProtected } from '../shared/protected.js';
 import { fail } from './errors.js';
 
 export type Line = z.infer<typeof RelationInput>;
@@ -167,7 +166,7 @@ export class Relations {
       await this.authorization.requireResource(actor, row, 'transfer', connection);
       if (row.version !== version) fail(409, 'changed', 'This item changed. Reload it before transferring it.');
       await this.principals.get(to, connection);
-      if (isProtected(row.kind))
+      if (row.kind === 'item')
         fail(409, 'rekey_required', 'Seal this item on your device for whoever uses what the new owner holds, then submit to, version, and content to this endpoint.', {
           content: { method: 'GET', path: '/api/resources/' + id + '/custody' },
           recipients: { method: 'GET', path: '/api/resources/' + id + '/transfer-recipients?to=' + to },

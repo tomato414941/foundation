@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { MethodDescription } from '../shared/contracts.js';
+import { ItemData, connectionValue } from '../shared/contracts.js';
 import { AppMaterial, connectionMetadata, openConnection, requiresApp, sealedConnection } from '../shared/connections.js';
 import type { AppState, ConnectionState } from '../shared/connections.js';
 import { connectionMethod, usesClientCredentials } from '../shared/connection-methods.js';
@@ -15,7 +16,6 @@ import { AwsConnections } from './aws.js';
 import type { AwsConnectionProvider } from './aws.js';
 import { connectionProviders } from './connection-providers.js';
 import type { ConnectionCheckpoint, ConnectionOutputs, ConnectionProvider } from './connection-provider.js';
-import { utf8 } from './inputs.js';
 
 export interface ConnectionBroker {
   method(connectionId: string): Promise<MethodDescription>;
@@ -29,7 +29,7 @@ export interface ConnectionBroker {
   state(resourceId: string): Promise<ConnectionOperation | null>;
 }
 // The items a command opens, by id.
-export type Sources = Map<string, { kind: string; content: SealedItemValue }>;
+export type Sources = Map<string, { content: SealedItemValue }>;
 // A token update as this machine records it, until Foundation has the renewed tokens.
 interface Renewal {
   operation: ConnectionOperation;
@@ -54,24 +54,25 @@ export class Connections {
   private metadata(material: ConnectionState) {
     return connectionMetadata(material, this.provider(material.method).facts(material));
   }
-  private source(id: string, kind: 'app' | 'connection', sources: Sources) {
+  private source(id: string, part: 'application' | 'connection', sources: Sources) {
     const source = sources.get(id);
-    if (!source || source.kind !== kind) fail(409, 'input_required', 'Include the connection and its application in the inputs.');
+    if (!source || !ItemData.safeParse(source.content.metadata).data?.[part])
+      fail(409, 'input_required', 'Include the connection and its application in the inputs.');
     return source.content;
   }
   // A connection is used with the method the server keeps for it now.
   private async material(id: string, content: SealedItemValue) {
     const method = await this.broker.method(id);
-    const result = openConnection(await this.custody.open(content), content.metadata, method);
+    const result = openConnection(await this.custody.value(content, connectionValue), content.metadata, method);
     if (result.state === 'reconnect')
       fail(409, 'reconnect_required', 'Reconnect this service before using it.');
     return result;
   }
   private async app(id: string, methodId: string, sources: Sources) {
-    const content = this.source(id, 'app', sources);
+    const content = this.source(id, 'application', sources);
     if (!await sealedFor(content, this.custody.keys.publicKey))
       fail(403, 'refresh_required', 'Only one its application is sealed for can renew this connection.');
-    const value = AppMaterial.parse(JSON.parse(utf8(await this.custody.open(content))));
+    const value = await this.custody.application(content);
     if (value.methodId !== methodId) fail(400, 'wrong_app', 'Choose an application for this connection method.');
     return value;
   }
@@ -109,7 +110,7 @@ export class Connections {
   private async saveSealed(id: string, revision: number, material: ConnectionState, save: (content: SealedItemValue) => Promise<unknown>) {
     const metadata = await this.metadata(material);
     for (let attempt = 1; ; attempt++) {
-      const content = await this.custody.seal(id, sealedConnection(material), revision + 1, metadata);
+      const content = await this.custody.sealConnection(id, sealedConnection(material), revision + 1, metadata);
       try {
         await save(content);
         return;
@@ -143,7 +144,7 @@ export class Connections {
     if (independent) {
       signal.throwIfAborted();
       const updated = await provider.renew({ material, app, signal });
-      const appRevision = material.appId ? this.source(material.appId, 'app', sources).revision : null;
+      const appRevision = material.appId ? this.source(material.appId, 'application', sources).revision : null;
       await this.saveSealed(resourceId, content.revision, updated, sealed => this.broker.saveToken(resourceId, sealed, appRevision));
       return updated;
     }

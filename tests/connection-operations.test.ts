@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { delegatedFixture } from './delegation-support.js';
 import { ConnectionOperations } from '../server/connection-operations.js';
-import { openItem, sealItem } from '../shared/custody.js';
+import { connectionOf } from '../server/resources.js';
+import { openValue } from '../shared/custody.js';
+import { sealPart } from './support.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { JsonValue } from '../shared/contracts.js';
 import { decode, encode } from '../shared/encryption.js';
@@ -16,8 +18,8 @@ async function setup() {
   const content = (await f.custody.read(f.owner.actor, resource.id)).content;
   // A device renewing the connection seals the new tokens for everyone who may open it now.
   const renewed = async (source: SealedItemValue, value: string, changes: Record<string, JsonValue> = {}) =>
-    sealItem(encode(value), await f.custody.recipients(await f.resources.get(resource.id)), source.revision + 1,
-      { ...source.metadata, ...changes });
+    sealPart('connection', value, await f.custody.recipients(await f.resources.get(resource.id)), source.revision + 1,
+      { ...(source.metadata.connection as Record<string, JsonValue>), ...changes });
   return { ...f, connection: { content, resource }, renewed, operations: new ConnectionOperations(f.custody) };
 }
 
@@ -37,7 +39,7 @@ test('接続の更新を一つの読み手が取得し、更新した暗号文�
     assert.deepEqual(await f.operations.commit(f.delegate.actor, operation.id, operation.fence, content), content);
     const current = await f.custody.read(f.owner.actor, resourceId);
     assert.equal(current.content.revision, 2);
-    assert.equal(decode(await openItem(current.content, f.owner.keys.privateKey, f.owner.keys.publicKey)), 'rotated-refresh-token');
+    assert.equal(decode(await openValue(current.content, 'connection', f.owner.keys.privateKey, f.owner.keys.publicKey)), 'rotated-refresh-token');
   } finally { await f.close(); }
 });
 
@@ -52,7 +54,7 @@ test('更新した暗号文が開けるはずの相手と食い違うと確定�
     await assert.rejects(f.operations.commit(f.delegate.actor, operation.id, operation.fence, stale), { code: 'recipients_changed' });
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence, await f.renewed(source, 'rotated-refresh-token'));
     const shared = await f.custody.read(f.stranger.actor, resourceId);
-    assert.equal(decode(await openItem(shared.content, f.stranger.keys.privateKey, f.stranger.keys.publicKey)), 'rotated-refresh-token');
+    assert.equal(decode(await openValue(shared.content, 'connection', f.stranger.keys.privateKey, f.stranger.keys.publicKey)), 'rotated-refresh-token');
   } finally { await f.close(); }
 });
 
@@ -66,7 +68,7 @@ test('更新応答が不明な接続を停止し、保存済みの更新結果�
     await assert.rejects(f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1), { code: 'connection_uncertain' });
     await assert.rejects(f.operations.abort(f.delegate.actor, operation.id, operation.fence), { code: 'connection_uncertain' });
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence, await f.renewed(source, 'durably-recorded-token'));
-    assert.equal((await f.resources.get(resourceId)).data.state, 'ready');
+    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'ready');
     assert.equal(await f.operations.state(f.delegate.actor, resourceId), null);
   } finally { await f.close(); }
 });
@@ -76,13 +78,13 @@ test('接続の更新中は値の保存と削除を待たせ、更新で変わ�
   try {
     const source = f.connection.content, resourceId = f.connection.resource.id;
     const operation = await f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1);
-    await assert.rejects(f.custody.put(f.owner.actor, { id: resourceId, name: 'Connection', kind: 'connection', ownerId: f.owner.actor.id,
+    await assert.rejects(f.custody.put(f.owner.actor, { id: resourceId, name: 'Connection', ownerId: f.owner.actor.id,
       version: f.connection.resource.version, content: await f.renewed(source, 'replacement') }), { code: 'connection_busy' });
     await assert.rejects(f.resources.delete(f.owner.actor, f.connection.resource), { code: 'connection_busy' });
     await f.operations.dispatch(f.delegate.actor, operation.id, operation.fence);
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence,
       await f.renewed(source, 'broader-token', { scopes: ['read', 'write'] }));
-    assert.deepEqual((await f.resources.get(resourceId)).data.scopes, ['read', 'write']);
+    assert.deepEqual(connectionOf(await f.resources.get(resourceId))!.scopes, ['read', 'write']);
   } finally { await f.close(); }
 });
 
@@ -96,7 +98,7 @@ test('接続の更新は、接続方法やアプリを変えた結果を断り�
       await assert.rejects(f.operations.commit(f.delegate.actor, operation.id, operation.fence,
         await f.renewed(source, 'rotated-refresh-token', changes)), { code: 'changed' });
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence, await f.renewed(source, 'rotated-refresh-token'));
-    assert.equal((await f.resources.get(resourceId)).data.methodId, 'provider:oauth');
+    assert.equal(connectionOf(await f.resources.get(resourceId))!.methodId, 'provider:oauth');
   } finally { await f.close(); }
 });
 
@@ -107,7 +109,7 @@ test('結果が不明な古い更新を新しく承認した接続に置き換�
     const pending = await f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1);
     await f.operations.dispatch(f.delegate.actor, pending.id, pending.fence);
     await f.operations.uncertain(f.delegate.actor, pending.id, pending.fence);
-    await f.custody.put(f.owner.actor, { id: resourceId, name: 'Connection', kind: 'connection', ownerId: f.owner.actor.id,
+    await f.custody.put(f.owner.actor, { id: resourceId, name: 'Connection', ownerId: f.owner.actor.id,
       version: (await f.resources.get(resourceId)).version,
       content: await f.renewed(previous, 'new-authorization', { generation: crypto.randomUUID() }) });
     assert.equal((await f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 2)).state, 'prepared');
@@ -124,11 +126,11 @@ test('結果の分からない更新は1時間たつと取り消し、接続を�
     await f.operations.dispatch(f.delegate.actor, operation.id, operation.fence);
     await f.operations.uncertain(f.delegate.actor, operation.id, operation.fence);
     await f.operations.recover();
-    assert.equal((await f.resources.get(resourceId)).data.state, 'uncertain');
+    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'uncertain');
     await f.db.pool.query("UPDATE connection_operations SET updated_at=now()-interval '61 minutes' WHERE id=$1", [operation.id]);
     await f.operations.recover();
     assert.equal(await f.operations.state(f.delegate.actor, resourceId), null);
-    assert.equal((await f.resources.get(resourceId)).data.state, 'ready');
+    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'ready');
     assert.equal((await f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1)).state, 'prepared');
   } finally { await f.close(); }
 });

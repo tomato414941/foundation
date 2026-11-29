@@ -102,9 +102,9 @@ test('作り直す前の鍵向けに包んだアイテムは開けず、新し�
   const sealed = await f.custody.read(person.actor, row.id);
   assert.equal(await sealedFor(sealed.content, next.publicKey), false);
   assert.deepEqual(await f.custody.ownerRecipients(person.actor.id), [{ id: person.actor.id, name: 'Owner', publicKey: next.publicKey }]);
-  await assert.rejects(f.custody.put(other.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: person.actor.id,
+  await assert.rejects(f.custody.put(other.actor, { id: row.id, name: 'Token', ownerId: person.actor.id,
     version: row.version, content: await sealItemValue('taken', [other.keys], 2) }), { code: 'forbidden' });
-  await f.custody.put(person.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: person.actor.id, version: row.version,
+  await f.custody.put(person.actor, { id: row.id, name: 'Token', ownerId: person.actor.id, version: row.version,
     content: await sealItemValue('entered again', [next], 2) });
   const current = (await f.custody.read(person.actor, row.id)).content;
   assert.equal(decode(await openItemValue(current, next)), 'entered again');
@@ -116,7 +116,7 @@ test('共有した相手が鍵を作り直すと、所有者が包み直す項�
   const row = await f.keep(owner.actor, owner.actor.id, 'Shared', 'shared value');
   await f.relations.draw(owner.actor, { subjectId: friend.actor.id, relation: 'revealer', objectId: row.id });
   const current = await f.custody.read(owner.actor, row.id);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Shared', kind: 'item', ownerId: owner.actor.id, version: current.version,
+  await f.custody.put(owner.actor, { id: row.id, name: 'Shared', ownerId: owner.actor.id, version: current.version,
     content: await sealItemValue('shared value', [owner.keys, friend.keys], 2) });
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), []);
   await f.keyResets.request(friend.actor, friend.actor.id);

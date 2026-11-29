@@ -60,14 +60,14 @@ export async function flowFixture(respond: (request: OutboundRequest) => Outboun
   const saveApp = async (methodId: string, name = 'Application', fields = {}) => {
     const material = AppMaterial.parse({ format: 1, methodId, clientId: 'application-id',
       clientSecret: 'application-secret', generation: crypto.randomUUID(), fields });
-    return client.save({ id: crypto.randomUUID(), ownerId: f.owner.actor.id, kind: 'app' }, name, encode(canonical(material)), { metadata: {
+    return client.saveApplication({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, name, encode(canonical(material)), {
       methodId, clientId: material.clientId, generation: material.generation,
       fields: visibleConnectionFields(connectionMethod(await method(methodId)).fields, fields),
-    } });
+    });
   };
   // An item with one hidden value, saved and opened as the owner's device does.
   const keepValue = (name: string, value: string, options: { id?: string; previous?: Awaited<ReturnType<CustodyClient['read']>> } = {}) =>
-    client.saveItem({ id: options.id ?? crypto.randomUUID(), ownerId: f.owner.actor.id, kind: 'item' }, name,
+    client.saveItem({ id: options.id ?? crypto.randomUUID(), ownerId: f.owner.actor.id }, name,
       [{ name: 'value', hidden: true, bytes: encode(value) }], { previous: options.previous });
   const openValue = async (id: string) => decode((await client.itemValue((await client.read(id)).content)).bytes);
   async function start(input: { methodId: string; fields?: Record<string, string>; name?: string;

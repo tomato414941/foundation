@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture, jsonResponse } from './flow-support.js';
 import { ConnectionMaterial } from '../shared/connections.js';
@@ -29,9 +30,9 @@ test('クラウドの接続を暗号化して保存し、選んだ接続のキ�
     const method = service.methods[methodKey];
     assert.ok(method);
     const saved = await f.saveConnection({ methodId: method.id, fields: { token } });
-    assert.equal(saved.kind, 'connection');
-    if (saved.kind !== 'connection') return;
-    assert.deepEqual(saved.data.services, [{ id: serviceId, name: service.name }]);
+    assert.ok(holdsConnection(saved));
+    if (!holdsConnection(saved)) return;
+    assert.deepEqual(saved.data.connection.services, [{ id: serviceId, name: service.name }]);
     assert.equal(JSON.stringify(saved).includes(token), false);
     assert.equal((await f.http(saved.id, output, url))?.ok, true);
   });
@@ -47,7 +48,7 @@ test('S3接続を暗号化して保存し、その保存先と認証情報でフ
     t.after(f.close);
     const resource = await f.saveConnection({ methodId: service + ':s3',
       fields: { endpoint, region, accessKeyId: 'test-access-key', secretAccessKey: 'test-storage-secret' } });
-    assert.equal(resource.kind, 'connection');
+    assert.ok(holdsConnection(resource));
     assert.equal(JSON.stringify(resource).includes('test-storage-secret'), false);
     const material = await f.client.connection(resource.id);
     const outputs = await new TokenConnection().outputs(material);

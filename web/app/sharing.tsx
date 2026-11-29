@@ -6,14 +6,13 @@ import { useEffect, useState } from 'react';
 import { Form, useActionData, useFetcher, useLoaderData } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Action, Ok, Principal, Relation, Resource, RoleOf, listOf } from '../../shared/contracts';
+import { Action, Ok, Principal, Relation, Resource, RoleOf, connectionOf, holdsConnection, listOf } from '../../shared/contracts';
 import type { ActionName, ConnectionView } from '../../shared/contracts';
 import { ConnectionSharePermission } from '../../shared/connection-sharing';
 import { KeySharingItem } from '../../shared/protocol';
 import { actionResult, api, ApiFailure, formText, session } from './api';
 import { custodyClient } from './custody';
 import { requireKeys, resealNow } from './keys';
-import { isProtected } from '../../shared/protected';
 import { ErrorNotice, Notice, Page, Panel, SaveBar } from './components';
 import { resourcePath } from './navigation';
 import { useWorkspace } from './routes/workspace';
@@ -42,7 +41,7 @@ export async function shareLoader({ params, request }: LoaderFunctionArgs) {
       : api('/principals/' + id, { signal: request.signal }, Principal),
     given(id, request.signal),
   ]);
-  const protectedItem = 'kind' in target && isProtected(target.kind);
+  const protectedItem = 'kind' in target && target.kind === 'item';
   return { target, grants, protectedItem };
 }
 export async function shareAction({ params, request }: ActionFunctionArgs) {
@@ -52,7 +51,7 @@ export async function shareAction({ params, request }: ActionFunctionArgs) {
     const id = formText(form, 'principalId');
     const remove = formText(form, 'intent') === 'remove';
     const item = params.id ? await api('/resources/' + params.id, {}, Resource) : null;
-    if (item?.kind === 'connection') {
+    if (item && connectionOf(item)) {
       const permission = remove ? null : ConnectionSharePermission.parse(formText(form, 'actions'));
       const path = '/connections/' + item.id + '/shares/' + encodeURIComponent(id);
       const plan = permission === 'reveal' || permission === 'update'
@@ -68,7 +67,7 @@ export async function shareAction({ params, request }: ActionFunctionArgs) {
     const actions = remove ? [] : form.getAll('actions').map((value) => Action.parse(value));
     if (!remove && !actions.length) throw new ApiFailure('invalid_input');
     // Opening what a key protects means it is sealed for the one let in, which this browser does right after.
-    const sealed = item && isProtected(item.kind);
+    const sealed = item?.kind === 'item';
     const signedIn = (await session()).principal?.id;
     if (sealed && signedIn) await requireKeys(signedIn);
     // Each action is its own line: draw the ones now chosen, erase the ones no longer.
@@ -87,7 +86,7 @@ export async function shareAction({ params, request }: ActionFunctionArgs) {
 }
 export default function Sharing() {
   const { target, grants } = useLoaderData<typeof shareLoader>();
-  return 'kind' in target && target.kind === 'connection'
+  return 'kind' in target && holdsConnection(target)
     ? <ConnectionSharing key={target.id} item={target} grants={grants} />
     : <ResourceSharing />;
 }

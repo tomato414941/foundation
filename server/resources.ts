@@ -26,6 +26,13 @@ export interface ResourceRow extends ResourceIdentity {
   created_at: Date;
   updated_at: Date;
 }
+// The connection an item holds or the application it is, as Foundation keeps it beside the item.
+const part = (data: Record<string, JsonValue>, name: 'connection' | 'application') => {
+  const value = data[name];
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+};
+export const connectionOf = (row: Pick<ResourceRow, 'kind' | 'data'>) => row.kind === 'item' ? part(row.data, 'connection') : null;
+export const applicationOf = (row: Pick<ResourceRow, 'kind' | 'data'>) => row.kind === 'item' ? part(row.data, 'application') : null;
 export class Resources {
   readonly ownership = new Map<ResourceKindName, (row: ResourceRow) => Record<string, JsonValue>>();
   connectionServices?: (actor: Actor, methodId: string) => Promise<Array<{ id: string; name: string }>>;
@@ -115,16 +122,18 @@ export class Resources {
   }
   async view(actor: Actor, row: ResourceRow, permissions?: ActionName[]): Promise<ResourceView> {
     permissions ??= await this.authorization.actions(actor, row);
+    const connection = connectionOf(row);
     const data =
       row.kind === 'service' || row.kind === 'method'
           ? { ...row.data, name: row.name }
-          : row.kind === 'connection'
+          : connection
             ? await (async () => {
                 // What the method and the settings are called is read from the method, where these labels are kept.
-                const method = await this.connectionMethod?.(String(row.data.methodId)) ?? null;
-                const fields = z.record(z.string(), z.string()).catch({}).parse(row.data.fields);
-                return { ...row.data, methodName: method?.name ?? '', settings: method ? connectionSettings(method, fields) : [],
-                  services: (await this.connectionServices?.(actor, String(row.data.methodId))) ?? [] };
+                const method = await this.connectionMethod?.(String(connection.methodId)) ?? null;
+                const fields = z.record(z.string(), z.string()).catch({}).parse(connection.fields);
+                return { ...row.data, connection: { ...connection, methodName: method?.name ?? '',
+                  settings: method ? connectionSettings(method, fields) : [],
+                  services: (await this.connectionServices?.(actor, String(connection.methodId))) ?? [] } };
               })()
             : row.data;
     return Resource.parse({
@@ -142,7 +151,8 @@ export class Resources {
   async list(
     actor: Actor,
     ownerId: string,
-    input: { kind?: ResourceKindName; query?: string; limit?: number; after?: string; includeOwned?: boolean } = {},
+    input: { kind?: ResourceKindName; holding?: 'connection' | 'application'; query?: string; limit?: number; after?: string;
+      includeOwned?: boolean } = {},
   ) {
     await this.authorization.requirePrincipal(actor, ownerId, 'read');
     const limit = input.limit ?? 100;
@@ -154,8 +164,9 @@ export class Resources {
       )
       SELECT * FROM resources WHERE owner_id IN (SELECT id FROM owners) AND ($2::text IS NULL OR kind=$2)
       AND ($3::text IS NULL OR name ILIKE '%' || replace(replace(replace($3,'\\','\\\\'),'%','\\%'),'_','\\_') || '%')
-      AND ($4::uuid IS NULL OR id>$4) ORDER BY id LIMIT $5`,
-      [ownerId, input.kind ?? null, input.query || null, input.after ?? null, limit + 1, input.includeOwned ?? false],
+      AND ($4::uuid IS NULL OR id>$4) AND ($7::text IS NULL OR kind='item' AND data ? $7) ORDER BY id LIMIT $5`,
+      [ownerId, input.kind ?? null, input.query || null, input.after ?? null, limit + 1, input.includeOwned ?? false,
+        input.holding ?? null],
     );
     const selected = rows.slice(0, limit),
       permissions = await this.authorization.permissions(actor, selected);
@@ -209,7 +220,7 @@ export class Resources {
       const seen: ResourceRow[] = [];
       for (const user of users) if (await this.authorization.can(actor, user, 'read', connection)) seen.push(user);
       fail(409, 'in_use', seen.length
-        ? 'Delete or change what uses this item first: ' + seen.map(user => user.name + ' (' + user.kind + ' ' + user.id + ')').join(', ') +
+        ? 'Delete or change what uses this item first: ' + seen.map(user => user.name + ' (' + user.id + ')').join(', ') +
           (seen.length < users.length ? ', and items you cannot read.' : '.')
         : 'Other items you cannot read still use this item.');
     }

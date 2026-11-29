@@ -118,6 +118,6 @@ test('SSHの接続先とアカウントには、コマンドのオプション�
     const result = await c.run(['connect', 'ssh', '--field', 'host=' + host, '--field', 'user=' + user, '--field', 'privateKey=@' + key]);
     assert.equal(result.code, 1, host + ' ' + user);
   }
-  const listed = await c.json(['api', 'GET', '/api/principals/' + (await c.json(['status'])).principal.id + '/resources?kind=connection']);
+  const listed = await c.json(['api', 'GET', '/api/principals/' + (await c.json(['status'])).principal.id + '/resources?holding=connection']);
   assert.deepEqual(listed.items, []);
 });

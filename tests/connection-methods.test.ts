@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { MethodDefinition, Resource, ServiceInputDefinition } from '../shared/contracts.js';
-import { AppMaterial } from '../shared/connections.js';
+import { MethodDefinition, Resource, ServiceInputDefinition, holdsConnection, ItemData } from '../shared/contracts.js';
 import { canonical } from '../shared/digest.js';
-import { decode, encode } from '../shared/encryption.js';
+import { encode } from '../shared/encryption.js';
 
 const keyMethod = (name: string, field = 'token', output = 'API_KEY') =>
   MethodDefinition.parse({ name, kind: 'token',
@@ -53,9 +52,9 @@ test('OVHcloudのアプリ認証を保存し選んだAPI接続先へのHTTP実�
     const renewed = await f.client.read(saved.id);
     assert.ok(renewed.content.revision > 1);
     const current = await f.client.api.json('/api/resources/' + saved.id, {}, Resource);
-    if (current.kind === 'connection') {
-      assert.deepEqual(current.data.fields, { apiRegion });
-      assert.equal(current.data.settings.find(setting => setting.name === 'apiRegion')?.value, apiRegion.toUpperCase());
+    if (holdsConnection(current)) {
+      assert.deepEqual(current.data.connection.fields, { apiRegion });
+      assert.equal(current.data.connection.settings.find(setting => setting.name === 'apiRegion')?.value, apiRegion.toUpperCase());
     }
     assert.equal(grants, 1);
   });
@@ -69,10 +68,10 @@ test('接続のAPI区分を維持し、アプリの設定が変わった場合�
   }); t.after(f.close);
   const application = await f.saveApp('ovh:client_credentials', 'OVH application', { apiRegion: 'ca' });
   const connection = await f.saveConnection({ methodId: 'ovh:client_credentials', appId: application.id }), previous = await f.client.read(application.id);
-  const material = AppMaterial.parse(JSON.parse(decode(await f.client.reveal(application.id))));
+  const material = await f.client.application(previous.content);
   const changed = { ...material, fields: { apiRegion: 'eu' } };
-  await f.client.save({ id: application.id, ownerId: application.ownerId, kind: 'app' }, application.name, encode(canonical(changed)),
-    { previous, metadata: { ...previous.content.metadata, fields: { apiRegion: 'eu' } } });
+  await f.client.saveApplication({ id: application.id, ownerId: application.ownerId }, application.name, encode(canonical(changed)),
+    { ...ItemData.parse(previous.content.metadata).application!, fields: { apiRegion: 'eu' } }, { previous });
   const result = await f.http(connection.id, 'OVH_ACCESS_TOKEN');
   assert.equal(result?.ok, false);
   assert.equal(result?.error?.code, 'app_changed');
@@ -132,15 +131,15 @@ test('複数のサービスに同じ接続を分類し、分類変更後も接�
   const groups = await Promise.all(['First', 'Second'].map(name => f.context.catalog.createService(f.owner.actor,
     f.owner.actor.id, name, ServiceInputDefinition.parse({ name, methods: { key: method.id } }))));
   const saved = await f.saveConnection({ methodId: method.id, fields: { token: 'kept-value' } });
-  assert.equal(saved.kind, 'connection');
-  if (saved.kind !== 'connection') return;
-  assert.equal(saved.data.services.length, 2);
+  assert.ok(holdsConnection(saved));
+  if (!holdsConnection(saved)) return;
+  assert.equal(saved.data.connection.services.length, 2);
   await f.context.resources.rename(f.owner.actor, groups[0]!, 'Renamed group');
   await f.context.resources.delete(f.owner.actor, groups[1]!);
   const view = await f.client.api.json('/api/resources/' + saved.id, {}, Resource);
-  assert.equal(view.kind, 'connection');
-  if (view.kind !== 'connection') return;
-  assert.deepEqual(view.data.services, [{ id: groups[0]!.id, name: 'Renamed group' }]);
+  assert.ok(holdsConnection(view));
+  if (!holdsConnection(view)) return;
+  assert.deepEqual(view.data.connection.services, [{ id: groups[0]!.id, name: 'Renamed group' }]);
   assert.equal((await f.http(saved.id, 'API_KEY'))?.ok, true);
   assert.equal(f.requests.at(-1)!.headers.authorization, 'Bearer kept-value');
   await assert.rejects(f.context.resources.delete(f.owner.actor, await f.context.resources.get(method.id)));
@@ -163,7 +162,7 @@ test('初期スコープを選び直し、必須スコープと選択内容を�
     const saved = await f.saveConnection({ methodId: method.id, appId: app.id,
       ...(selection === undefined ? {} : { scopes: [...selection] }) });
     const registered = await f.client.read(saved.id);
-    assert.deepEqual(registered.content.metadata.scopes, expected);
+    assert.deepEqual(ItemData.parse(registered.content.metadata).connection?.scopes, expected);
     assert.equal((await f.http(saved.id, 'ACCESS_TOKEN'))?.ok, true);
     const tokenRequests = f.requests.filter(request => request.url.endsWith('/token'));
     assert.equal(tokenRequests.length, 1);

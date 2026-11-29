@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fixture, openItemValue, sealItemValue } from './support.js';
-import { resealItem, sealedFor, sealedParts } from '../shared/custody.js';
+import { resealItem, sealedFor } from '../shared/custody.js';
 import { decode } from '../shared/encryption.js';
 import type { Actor } from '../server/authorization.js';
 import type { PublicEncryptionKey } from '../shared/contracts.js';
@@ -28,12 +28,12 @@ test('本番が示す開ける人に包んだ内容だけを保存し、示し�
   assert.deepEqual((await f.custody.ownerRecipients(owner.actor.id)).map(recipient => recipient.id).sort(),
     [owner.actor.id, ai.actor.id].sort());
   const id = randomUUID();
-  const write = async (people: Keys[]) => ({ id, name: 'Token', kind: 'item' as const, ownerId: owner.actor.id,
+  const write = async (people: Keys[]) => ({ id, name: 'Token', ownerId: owner.actor.id,
     content: await sealItemValue('value', people) });
   await assert.rejects(f.custody.put(owner.actor, await write([owner.keys])), { code: 'recipients_changed' });
   await assert.rejects(f.custody.put(owner.actor, await write([owner.keys, ai.keys, stranger.keys])), { code: 'recipients_changed' });
   const twice = await write([owner.keys, ai.keys]);
-  const [sealed] = sealedParts(twice.content), [first, second] = sealed!.recipients;
+  const sealed = twice.content.values[0]!.sealed, [first, second] = sealed.recipients;
   sealed!.recipients = [first!, { ...second!, header: { ...second!.header, kid: first!.header.kid } }];
   await assert.rejects(f.custody.put(owner.actor, twice), { code: 'recipients_changed' });
   await f.custody.put(owner.actor, await write([owner.keys, ai.keys]));
@@ -75,7 +75,7 @@ test('編集を許された相手は内容を開いて新しい値を保存で�
   await reseal(f, owner.actor, owner.keys, saved.id);
   assert.equal(await opened(f, editor.actor, editor.keys, saved.id), 'first');
   const current = await f.custody.read(editor.actor, saved.id), row = await f.resources.get(saved.id);
-  await f.custody.put(editor.actor, { id: saved.id, name: 'Token', kind: 'item', ownerId: owner.actor.id, version: current.version,
+  await f.custody.put(editor.actor, { id: saved.id, name: 'Token', ownerId: owner.actor.id, version: current.version,
     content: await sealItemValue('second', await f.custody.recipients(row), current.content.revision + 1) });
   assert.equal(await opened(f, owner.actor, owner.keys, saved.id), 'second');
   await assert.rejects(f.relations.draw(editor.actor, { subjectId: other.actor.id, relation: 'revealer', objectId: saved.id }),

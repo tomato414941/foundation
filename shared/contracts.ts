@@ -44,10 +44,8 @@ export const RoleOf = {
 } as const satisfies Record<ActionName, string>;
 export const ResourceKind = z.enum([
   'item',
-  'connection',
   'service',
   'method',
-  'app',
   'object',
 ]);
 export type ResourceKindName = z.infer<typeof ResourceKind>;
@@ -361,34 +359,64 @@ export const ItemValue = z.discriminatedUnion('hidden', [
 ]);
 export type ItemValueView = z.infer<typeof ItemValue>;
 export const distinctNames = (values: Array<{ name: string }>) => new Set(values.map(value => value.name)).size === values.length;
-export const ItemData = z.object({
-  values: z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.'),
+const ItemValues = z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.');
+const Fields = z.record(z.string().max(100), z.string().max(16384));
+// How an item made through a method of a service stands with that service: the connection it holds. It is kept beside
+// what is sealed, and names the method by id; display names are not part of it: they travel as labels.
+export const ConnectionMetadata = z.object({
+  methodId: z.string().min(1).max(200), methodKind: AuthKind,
+  generation: Id, appId: Id.nullable(),
+  accountId: z.string().max(2000).nullable(), accountVerified: z.boolean(),
+  scopes: z.array(z.string().max(1000)).max(200), scopesStatus: z.enum(['unknown', 'requested', 'reported']),
+  outputs: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100), state: z.enum(['ready', 'reconnect']),
+  fields: Fields.optional(),
+  aws: AwsConnectionInfo.optional(),
 }).strict();
+// The application an item registers at a service, which connections of its method are authorized through.
+export const ApplicationMetadata = z.object({ methodId: z.string().min(1).max(200),
+  clientId: z.string().max(1000), generation: Id, fields: Fields.optional() }).strict();
+// What is kept beside an item's sealed values, for anyone who sees the item: its values, and how it stands with a
+// service when it holds a connection to one or is an application registered at one. A connection's tokens are the one
+// hidden value named "connection", and an application's credentials the one named "application".
+export const connectionValue = 'connection', applicationValue = 'application';
+export const ItemData = z.object({
+  values: ItemValues,
+  connection: ConnectionMetadata.optional(),
+  application: ApplicationMetadata.optional(),
+}).strict().superRefine((item, context) => {
+  const sealed = item.connection ? connectionValue : item.application ? applicationValue : null;
+  if (item.connection && item.application)
+    context.addIssue({ code: 'custom', message: 'An item holds a connection or is an application, not both.' });
+  if (sealed && !(item.values.length === 1 && item.values[0]!.hidden && item.values[0]!.name === sealed))
+    context.addIssue({ code: 'custom', path: ['values'], message: 'Keep what the service gave as the one hidden value named ' + sealed + '.' });
+});
+export type ItemMetadata = z.infer<typeof ItemData>;
 export const ItemResource = z.object({
   ...resourceBase,
   kind: z.literal('item'),
-  data: ItemData,
-});
-export const ConnectionResource = z.object({
-  ...resourceBase,
-  kind: z.literal('connection'),
+  // As its readers see it: a connection says what its method and settings are called and which services it reaches.
   data: z.object({
-    methodId: z.string(),
-    fields: z.record(z.string(), z.string()).default({}),
-    settings: z.array(z.object({ name: z.string(), label: z.string(), value: z.string() })).default([]),
-    methodName: z.string(),
-    methodKind: AuthKind,
-    services: z.array(z.object({ id: z.string(), name: Name })).default([]),
-    account: z.string(),
-    accountId: z.string().nullable().default(null),
-    accountVerified: z.boolean().default(false),
-    scopes: z.array(z.string()),
-    scopesStatus: z.enum(['unknown', 'requested', 'reported']).default('unknown'),
-    outputs: z.array(z.string()),
-    state: z.enum(['ready', 'reconnect', 'disconnecting', 'uncertain']),
-    appId: Id.nullable(),
-    generation: Id.optional(),
-    aws: AwsConnectionInfo.optional(),
+    values: ItemValues,
+    connection: z.object({
+      methodId: z.string(),
+      fields: z.record(z.string(), z.string()).default({}),
+      settings: z.array(z.object({ name: z.string(), label: z.string(), value: z.string() })).default([]),
+      methodName: z.string(),
+      methodKind: AuthKind,
+      services: z.array(z.object({ id: z.string(), name: Name })).default([]),
+      account: z.string(),
+      accountId: z.string().nullable().default(null),
+      accountVerified: z.boolean().default(false),
+      scopes: z.array(z.string()),
+      scopesStatus: z.enum(['unknown', 'requested', 'reported']).default('unknown'),
+      outputs: z.array(z.string()),
+      state: z.enum(['ready', 'reconnect', 'disconnecting', 'uncertain']),
+      appId: Id.nullable(),
+      generation: Id.optional(),
+      aws: AwsConnectionInfo.optional(),
+    }).optional(),
+    application: z.object({ methodId: z.string(), clientId: z.string(),
+      fields: z.record(z.string(), z.string()).default({}), generation: Id.optional() }).optional(),
   }),
 });
 export const ServiceResource = z.object({
@@ -401,12 +429,6 @@ export const MethodResource = z.object({
   kind: z.literal('method'),
   data: MethodDefinition,
 });
-export const AppResource = z.object({
-  ...resourceBase,
-  kind: z.literal('app'),
-  data: z.object({ methodId: z.string(), clientId: z.string(),
-    fields: z.record(z.string(), z.string()).default({}), generation: Id.optional() }),
-});
 export const ObjectResource = z.object({
   ...resourceBase,
   kind: z.literal('object'),
@@ -414,14 +436,27 @@ export const ObjectResource = z.object({
 });
 export const Resource = z.discriminatedUnion('kind', [
   ItemResource,
-  ConnectionResource,
   ServiceResource,
   MethodResource,
-  AppResource,
   ObjectResource,
 ]);
 export type ResourceView = z.infer<typeof Resource>;
-export type ConnectionView = z.infer<typeof ConnectionResource>;
+export type ItemView = z.infer<typeof ItemResource>;
+// An item that holds a connection to a service, as its readers see it.
+export type ConnectionView = ItemView & { data: { connection: NonNullable<ItemView['data']['connection']> } };
+export const holdsConnection = (resource: ResourceView): resource is ConnectionView =>
+  resource.kind === 'item' && resource.data.connection !== undefined;
+export type ConnectionData = NonNullable<ItemView['data']['connection']>;
+// The connection an item holds, or the application it is, as its readers see it.
+export const connectionOf = (resource: ResourceView | null | undefined) => resource?.kind === 'item' ? resource.data.connection : undefined;
+export const applicationOf = (resource: ResourceView | null | undefined) => resource?.kind === 'item' ? resource.data.application : undefined;
+// What a list of items is narrowed to: those that hold a connection, or those that are applications.
+export const ItemHolding = z.enum(['connection', 'application']);
+// What an item is to a service: values kept on their own, a connection it holds to one, or an application registered at
+// one. It is decided when the item is made.
+export const itemStandings = ['values', ...ItemHolding.options] as const;
+export const standingOf = (data: { connection?: unknown; application?: unknown }): (typeof itemStandings)[number] =>
+  data.connection !== undefined ? 'connection' : data.application !== undefined ? 'application' : 'values';
 export const NewResource = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('service'), name: Name, definition: ServiceInputDefinition }).strict(),
   z.object({ kind: z.literal('method'), name: Name, definition: MethodDefinition }).strict(),

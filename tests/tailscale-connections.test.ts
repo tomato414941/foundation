@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -10,8 +11,8 @@ test('TailscaleのAPIアクセストークンを暗号化して保存し、再�
   assert.equal(service.methods['api-access-token']!.availability, 'ready');
   const first = await f.saveConnection({ methodId: service.methods['api-access-token']!.id,
     fields: { token: 'tskey-api-first-test-token' } });
-  if (first.kind !== 'connection') throw new Error('Expected a saved connection.');
-  assert.deepEqual(first.data.services, [{ id: 'tailscale', name: 'Tailscale' }]);
+  if (!holdsConnection(first)) throw new Error('Expected a saved connection.');
+  assert.deepEqual(first.data.connection.services, [{ id: 'tailscale', name: 'Tailscale' }]);
   const updated = await f.saveConnection({ methodId: 'tailscale:api-access-token', connectionId: first.id,
     fields: { token: 'tskey-api-updated-test-token' } });
   assert.equal(updated.id, first.id);

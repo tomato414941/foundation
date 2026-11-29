@@ -9,6 +9,7 @@ import { principal } from './authorization.js';
 import type { Custody } from './custody.js';
 import type { Queryable } from './database.js';
 import { fail } from './errors.js';
+import { connectionOf } from './resources.js';
 import type { ResourceRow } from './resources.js';
 
 type Permission = z.infer<typeof ConnectionSharePermission>;
@@ -18,9 +19,10 @@ export class ConnectionSharing {
   constructor(readonly custody: Custody) {}
 
   private async protection(row: ResourceRow, subjectId: string, change: Change, connection: Queryable) {
-    if (row.data.state === 'reconnect')
+    const held = connectionOf(row)!;
+    if (held.state === 'reconnect')
       fail(409, 'reconnect_required', 'Reconnect this service before sharing it.');
-    if (row.data.state === 'uncertain')
+    if (held.state === 'uncertain')
       fail(409, 'connection_uncertain', 'Resolve the token update before sharing this connection.');
 
     const { resources } = this.custody;
@@ -31,7 +33,7 @@ export class ConnectionSharing {
       fail(409, 'share_recipient_key_required', 'The recipient needs an encryption key before they can use this connection.');
 
     // Using a connection made with a private application requires opening that application too.
-    const appId = row.data.appId;
+    const appId = held.appId;
     if (typeof appId === 'string') {
       const app = await resources.get(appId, connection);
       const allowed = new Set((await this.custody.recipients(app, connection)).map(recipient => recipient.id));
@@ -51,7 +53,7 @@ export class ConnectionSharing {
     const { resources, relations } = this.custody;
     const row = await resources.get(id, connection);
     await resources.authorization.requireResource(actor, row, 'share', connection);
-    if (row.kind !== 'connection') fail(400, 'wrong_kind', 'Choose a connection.');
+    if (!connectionOf(row)) fail(400, 'wrong_kind', 'Choose a connection.');
     const line = (relation: string) => ({ objectId: id, subjectId, relation });
     const desired = permission && RoleOf[permission];
     if (desired) await relations.requireDraw(actor, line(desired), connection);
@@ -80,7 +82,7 @@ export class ConnectionSharing {
         if (!update) fail(409, 'rekey_required', 'Seal this connection for the recipients listed for this share before saving it.');
         if (canonical(update.content.metadata) !== canonical(protection.metadata))
           fail(409, 'changed', 'Use the current connection to change access.');
-        await this.custody.put(actor, { id: row.id, name: row.name, kind: 'connection', ownerId: row.owner_id,
+        await this.custody.put(actor, { id: row.id, name: row.name, ownerId: row.owner_id,
           ...update }, connection, protection.item.recipients);
       }
       for (const line of add) await relations.draw(actor, line, connection);

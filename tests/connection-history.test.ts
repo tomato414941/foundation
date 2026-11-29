@@ -22,7 +22,7 @@ test('持ち主がHFトークンを手元で暗号化して接続し、履歴の
     methodId: 'huggingface:token', name: 'Hugging Face' } }, { fields: { token } });
   if (!('kind' in saved) || saved.kind !== 'saved') throw new Error('Expected a saved connection.');
   assert.equal(saved.resource.ownerId, f.stranger.actor.id);
-  const material = JSON.parse(decode(await custody.reveal(saved.resource.id)));
+  const material = JSON.parse(decode(await custody.value((await custody.read(saved.resource.id)).content, 'connection')));
   assert.equal(material.fields.token, token);
   const history = await custody.api.json('/api/principals/' + f.stranger.actor.id + '/operations', {}, listOf(OperationView));
   assert.equal(history.items.length, 1);

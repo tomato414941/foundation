@@ -3,7 +3,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Resource } from '../../shared/contracts.js';
+import { Resource, holdsConnection } from '../../shared/contracts.js';
 import type { Client } from './client.js';
 import { localInputs } from './custody.js';
 
@@ -48,9 +48,9 @@ const places = ['SSH_HOST', 'SSH_PORT', 'SSH_USER'];
 // Where an SSH connection signs in to, and its private key, opened on this machine with permission to open it.
 export async function sshConnection(client: Client, id: string) {
   const connection = await client.json('/api/resources/' + id, {}, Resource);
-  if (connection.kind !== 'connection' || !connection.data.outputs.includes('SSH_PRIVATE_KEY'))
+  if (!holdsConnection(connection) || !connection.data.connection.outputs.includes('SSH_PRIVATE_KEY'))
     throw new Error('Choose an SSH connection.');
-  const names = ['SSH_PRIVATE_KEY', ...places.filter(name => connection.data.outputs.includes(name))];
+  const names = ['SSH_PRIVATE_KEY', ...places.filter(name => connection.data.connection.outputs.includes(name))];
   const { environment } = await localInputs(client, names.map(name => ({ name, source: { id, output: name }, format: 'text' as const })));
   const { SSH_PRIVATE_KEY: privateKey, ...place } = environment;
   return { privateKey: labeled(privateKey!, connection.name), place };

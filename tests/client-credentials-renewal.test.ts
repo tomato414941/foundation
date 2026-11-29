@@ -1,4 +1,5 @@
 import test, { type TestContext } from 'node:test';
+import { connectionOf } from '../server/resources.js';
 import assert from 'node:assert/strict';
 import { flowFixture, jsonResponse } from './flow-support.js';
 import { MemoryJournal } from './delegation-support.js';
@@ -70,7 +71,7 @@ test('更新の結果を待っていた接続を別の端末で使い、元の�
 
   assert.equal(await s.useReader(), 'token-1');
   await assert.rejects(operations.refused(f.owner.actor, old.id, old.fence), { code: 'invalid_operation' });
-  assert.equal((await f.resources.get(id)).data.state, 'ready');
+  assert.equal(connectionOf(await f.resources.get(id))?.state, 'ready');
   assert.equal(await s.useOwner(), 'token-1');
   assert.equal(s.grants(), 1);
 });

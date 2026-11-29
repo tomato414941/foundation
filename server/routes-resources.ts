@@ -3,8 +3,8 @@ import type { ApiApp } from './app.js';
 import { actor } from './app.js';
 import type { Context } from './context.js';
 import { fail } from './errors.js';
+import { connectionOf } from './resources.js';
 import * as C from '../shared/contracts.js';
-import { isProtected } from '../shared/protected.js';
 
 export async function routesResources(app: ApiApp, context: Context) {
   const { resources, authorization, catalog, objects } = context;
@@ -28,9 +28,10 @@ export async function routesResources(app: ApiApp, context: Context) {
     async (request) => {
       const row = await resources.get(request.params.id);
       await authorization.requireResource(actor(request), row, 'read');
-      if (row.kind !== 'connection') fail(400, 'wrong_kind', 'Choose a connection.');
+      const held = connectionOf(row);
+      if (!held) fail(400, 'wrong_kind', 'Choose a connection.');
       // Whoever may read a connection reads the method it names, as its readers do before they use it.
-      const id = String(row.data.methodId), method = await catalog.connectionMethod(id);
+      const id = String(held.methodId), method = await catalog.connectionMethod(id);
       if (!method) fail(404, 'not_found', 'The connection method was not found.');
       return catalog.methodView(id, method);
     },
@@ -56,6 +57,8 @@ export async function routesResources(app: ApiApp, context: Context) {
         params: C.IdParams,
         querystring: C.PageQuery.extend({
           kind: C.ResourceKind.optional(),
+          // Among items, those that hold a connection, or those that are applications.
+          holding: C.ItemHolding.optional(),
           query: z.string().max(200).optional(),
           includeOwned: z.enum(['true', 'false']).optional(),
         }),
@@ -94,7 +97,7 @@ export async function routesResources(app: ApiApp, context: Context) {
     async (request) => {
       // Whoever may open an item may know whom it is sealed for, to seal its next value or renew it.
       const row = await resources.get(request.params.id);
-      if (!isProtected(row.kind)) fail(400, 'wrong_kind', 'Only sealed items have recipients.');
+      if (row.kind !== 'item') fail(400, 'wrong_kind', 'Only items have recipients.');
       await authorization.requireResource(actor(request), row, 'reveal');
       return { items: await context.custody.recipients(row), next: null };
     },

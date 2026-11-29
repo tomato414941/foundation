@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { connectionOf } from '../../shared/contracts';
 import type { CatalogConnectionMethod } from '../../shared/contracts';
 import { selectScopes } from '../../shared/connection-methods';
 import { ExternalLink, Notice } from './components';
@@ -22,8 +23,7 @@ export function OvhConnectionFields(props: ConnectionFieldsProps) {
   if (method?.kind !== 'ovh') return null;
   if (method.config.authorization === 'api_key') return props.purpose === 'connection'
     ? <ServiceFields {...props} method={method} fields={method.config.fields} /> : null;
-  const scopes = selectScopes(method.config.scopes, props.preparedScopes ?? (existing?.kind === 'connection'
-    ? existing.data.scopes : undefined));
+  const scopes = selectScopes(method.config.scopes, props.preparedScopes ?? connectionOf(existing)?.scopes);
   return <ApplicationConnectionFields {...props} identifierLabel="ovhApplicationKey" secretLabel="ovhApplicationSecret" secretRequired>
     {props.compact && props.preparedScopes ? <PreparedConnectionScopes method={method} scopes={props.preparedScopes} />
       : <TextareaField name="scopes" label={t('ovhApiPermissions')} defaultValue={scopes.join('\n')} rows={5} readOnly={!!props.preparedScopes}

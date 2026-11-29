@@ -39,54 +39,16 @@ definition principal {
 
   // Making something it will hold. A delegate makes what it may then change.
   permission create_item = create + use
-  permission create_connection = create + use
   permission create_service = create + use
   permission create_method = create + use
-  permission create_app = create + use
   permission create_object = create + use
 }
 
-// What a key protects: an item's hidden values, a connection to a service, or an application used to connect. It is sealed
-// for everyone who may open it: whoever uses what its owner holds, who sees, changes and removes it as the owner does, and
-// those it is shared with. Using it means opening it on one's own machine. Whom it is shared with is decided by those who
-// act as the owner.
+// An item: values kept together, some hidden. A key protects its hidden values, which are sealed for everyone who may
+// open the item: whoever uses what its owner holds, who sees, changes and removes it as the owner does, and those it is
+// shared with. Using it means opening it on one's own machine. Whom it is shared with is decided by those who act as
+// the owner. An item that holds a connection to a service, or is an application registered at one, is an item the same.
 definition item {
-  relation owner: principal
-  // Sees that it is there.
-  relation reader: principal
-  // Opens it, and so uses it.
-  relation revealer: principal
-  // Changes it, and opens it.
-  relation editor: principal
-
-  permission reveal = owner->use + revealer->stands + editor->stands
-  permission read = reveal + reader->stands
-  permission update = owner->use + editor->stands
-  permission delete = owner->use
-  permission share = owner->stands
-  permission transfer = owner->stands
-  permission rename = update
-}
-
-definition connection {
-  relation owner: principal
-  // Sees that it is there.
-  relation reader: principal
-  // Opens it, and so uses it.
-  relation revealer: principal
-  // Changes it, and opens it.
-  relation editor: principal
-
-  permission reveal = owner->use + revealer->stands + editor->stands
-  permission read = reveal + reader->stands
-  permission update = owner->use + editor->stands
-  permission delete = owner->use
-  permission share = owner->stands
-  permission transfer = owner->stands
-  permission rename = update
-}
-
-definition app {
   relation owner: principal
   // Sees that it is there.
   relation reader: principal

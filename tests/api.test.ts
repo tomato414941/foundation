@@ -43,7 +43,7 @@ test('HTTP APIで登録し、アイテムを保存して同じ権限で一覧を
   assert.deepEqual(recipients.json().items.map((recipient: { id: string }) => recipient.id), [identity.principal.id]);
   const content = await sealItemValue('api-value', recipients.json().items, 1);
   const created = await app.inject({ method: 'PUT', url: '/api/resources/' + id + '/custody',
-    headers, payload: { id, name: 'API item', kind: 'item', ownerId: identity.principal.id, content } });
+    headers, payload: { id, name: 'API item', ownerId: identity.principal.id, content } });
   assert.equal(created.statusCode, 200, created.body);
   assert.equal(created.json().kind, 'item');
   const list = await app.inject({ url: '/api/principals/' + identity.principal.id + '/resources?kind=item', headers });

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { applicationOf, connectionOf } from '../../shared/contracts';
 import { useState } from 'react';
 import type { CatalogConnectionMethod } from '../../shared/contracts';
 import type { ConnectionState } from '../../shared/connections';
@@ -32,13 +33,13 @@ export function ConnectionFields(props: ConnectionFieldsProps) {
   const { t } = useTranslation();
   const form = props.method ? connectionForm(props.method) : undefined;
   const Fields = form?.Fields ?? (props.purpose === 'app' && !props.method ? OAuthConnectionFields : undefined);
-  const appId = props.selectedAppId ?? (props.existing?.kind === 'connection' ? props.existing.data.appId : props.apps[0]?.id);
+  const appId = props.selectedAppId ?? (connectionOf(props.existing) ? connectionOf(props.existing)!.appId : props.apps[0]?.id);
   const app = props.apps.find(item => item.id === appId);
   const [fields, setFields] = useState<Record<string, string>>({
     ...(props.method?.kind === 'oauth' ? props.method.config.defaults : {}),
     ...props.appMaterial?.fields,
-    ...(app?.kind === 'app' ? app.data.fields : {}),
-    ...(props.existing?.kind === 'connection' ? props.existing.data.fields : {}),
+    ...applicationOf(app)?.fields,
+    ...connectionOf(props.existing)?.fields,
     ...props.preparedFields,
   });
   const console = props.method ? connectionConsole(props.method, fields) : undefined;

@@ -15,7 +15,7 @@ test('メンバーを加えると加えた人が配下のアイテムを包み�
   await f.relations.draw(owner.actor, { subjectId: member.actor.id, relation: 'member', objectId: project.id });
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), [{ id: row.id }]);
   const before = await f.custody.read(owner.actor, row.id);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Project item', kind: 'item', ownerId: child.id, version: before.version,
+  await f.custody.put(owner.actor, { id: row.id, name: 'Project item', ownerId: child.id, version: before.version,
     content: await resealItem(before.content, owner.keys, await f.custody.recipients(await f.resources.get(row.id)), 2) });
   assert.equal(decode(await openItemValue((await f.custody.read(member.actor, row.id)).content, member.keys)),
     'shared project value');
@@ -43,7 +43,7 @@ test('アイテムは新しい所有者が受け取りに同意したときに�
   const owner = await f.person('Before'), next = await f.person('After');
   const row = await f.keep(owner.actor, owner.actor.id, 'Transferred item', 'transfer-value');
   const content = await sealItemValue('transfer-value', await f.custody.ownerRecipients(next.actor.id), 2);
-  const write = { id: row.id, name: row.name, kind: 'item' as const, ownerId: next.actor.id, version: row.version, content };
+  const write = { id: row.id, name: row.name, ownerId: next.actor.id, version: row.version, content };
   await assert.rejects(f.custody.transfer(owner.actor, next.actor.id, write),
     (error) => error instanceof AgreementNeeded && error.to === next.actor.id);
   assert.equal((await f.resources.get(row.id)).owner_id, owner.actor.id);
@@ -78,7 +78,7 @@ test('メンバーを外すとまだ包んであるアイテムも渡さなく�
   await assert.rejects(f.custody.read(member.actor, row.id), { code: 'forbidden' });
   const recipients = await f.custody.recipients(await f.resources.get(row.id));
   assert.deepEqual(recipients.map(recipient => recipient.id), [owner.actor.id]);
-  await f.custody.put(owner.actor, { id: row.id, name: 'Credential', kind: 'item', ownerId: project.id, version: row.version,
+  await f.custody.put(owner.actor, { id: row.id, name: 'Credential', ownerId: project.id, version: row.version,
     content: await sealItemValue('next value', recipients, 2) });
   assert.equal(decode(await openItemValue((await f.custody.read(owner.actor, row.id)).content, owner.keys)),
     'next value');

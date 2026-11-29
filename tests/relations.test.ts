@@ -41,10 +41,10 @@ test('持ち主としてふるまえる者と一員だけがプリンシパル�
   assert.ok(!asMember.permissions.includes('transfer') && !asMember.permissions.includes('delete'));
   const asAgent = await f.principals.view(ai.actor, await f.principals.get(team.id));
   assert.deepEqual(asAgent.permissions, ['read', 'use']);
-  assert.ok(['item', 'connection', 'app'].every(kind => asAgent.createKinds.includes(kind)));
+  assert.ok(asAgent.createKinds.includes('item'));
   // What the team holds, the delegate opens, changes and removes, but does not let others into or pass on.
-  assert.deepEqual(asAgent.items?.connection, ['read', 'update', 'delete', 'reveal']);
-  assert.deepEqual(view.items?.connection, ['read', 'update', 'delete', 'share', 'transfer', 'reveal']);
+  assert.deepEqual(asAgent.items?.item, ['read', 'update', 'delete', 'reveal']);
+  assert.deepEqual(view.items?.item, ['read', 'update', 'delete', 'share', 'transfer', 'reveal']);
   assert.equal(await f.authorization.holds(team.id, principal(team.id), 'delete'), true);
 });
 
@@ -104,11 +104,11 @@ test('委任先の線は包み直しを待たずに引けて外せ、委任先�
   assert.equal(await f.authorization.holds(ai.actor.id, await f.resources.get(row.id), 'reveal'), true);
   assert.deepEqual(await f.custody.pending(owner.actor, owner.actor.id), [{ id: row.id }]);
   const recipients = await f.custody.recipients(await f.resources.get(row.id));
-  await f.custody.put(owner.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: owner.actor.id, version: row.version,
+  await f.custody.put(owner.actor, { id: row.id, name: 'Token', ownerId: owner.actor.id, version: row.version,
     content: await sealItemValue('owner value', recipients, 2) });
   const shared = await f.custody.read(ai.actor, row.id);
   assert.equal(decode(await openItemValue(shared.content, ai.keys)), 'owner value');
-  await f.custody.put(ai.actor, { id: row.id, name: 'Token', kind: 'item', ownerId: owner.actor.id, version: shared.version,
+  await f.custody.put(ai.actor, { id: row.id, name: 'Token', ownerId: owner.actor.id, version: shared.version,
     content: await sealItemValue('agent value', recipients, 3) });
   await assert.rejects(f.relations.draw(ai.actor, { subjectId: friend.actor.id, relation: 'revealer', objectId: row.id }),
     { code: 'forbidden' });
@@ -124,7 +124,7 @@ test('委任先も持ち主の項目を作れ、その項目は持ち主と委�
   const owner = await f.person('Owner'), ai = await f.person('Agent'), friend = await f.person('Friend');
   await f.relations.draw(owner.actor, { subjectId: ai.actor.id, relation: 'delegate', objectId: owner.actor.id });
   const write = async (people: Array<{ keys: { publicKey: typeof owner.keys.publicKey } }>) => ({ id: crypto.randomUUID(),
-    name: 'Agent value', kind: 'item' as const, ownerId: owner.actor.id,
+    name: 'Agent value', ownerId: owner.actor.id,
     content: await sealItemValue('value', people.map(person => person.keys), 1) });
   const created = await f.custody.put(ai.actor, await write([owner, ai]));
   assert.equal(created.owner_id, owner.actor.id);

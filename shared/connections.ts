@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { ApprovalMethod, AuthKind, AwsMethod, Id, JsonObject, MethodDefinition, OAuthMethod, OvhMethod, TokenMethod } from './contracts.js';
-import type { MethodDescription } from './contracts.js';
+import { ApplicationMetadata, ApprovalMethod, AwsMethod, ConnectionMetadata, Id, ItemData, JsonObject, MethodDefinition, OAuthMethod, OvhMethod,
+  TokenMethod, applicationValue, connectionValue } from './contracts.js';
+import type { ItemMetadata, MethodDescription } from './contracts.js';
 import { canonical } from './digest.js';
 import { connectionMethod, requiresApp } from './connection-methods.js';
 import { decode, encode } from './encryption.js';
 import { fail } from './errors.js';
-import { AwsConnectionMaterial, AwsConnectionInfo } from './aws.js';
+import { AwsConnectionMaterial } from './aws.js';
 import { ConnectionFacts, connectionFacts } from './connection-facts.js';
 import type { ConnectionFactValues } from './connection-facts.js';
 import { documentAccount, publicConnectionFields, visibleConnectionFields } from './connection-fields.js';
@@ -64,19 +65,6 @@ export const ConnectionMaterial = z.union([
 });
 export type ConnectionState = z.infer<typeof ConnectionMaterial>;
 
-export const AppMetadata = z.object({ methodId: z.string().min(1).max(200),
-  clientId: z.string().max(1000), generation: Id, fields: Fields.optional() }).strict();
-// Kept beside the encrypted content. It names the method by id; display names are not part of it: they travel as labels.
-export const ConnectionMetadata = z.object({
-  methodId: z.string().min(1).max(200), methodKind: AuthKind,
-  generation: Id, appId: Id.nullable(),
-  accountId: z.string().max(2000).nullable(), accountVerified: z.boolean(),
-  scopes: z.array(z.string().max(1000)).max(200), scopesStatus: z.enum(['unknown', 'requested', 'reported']),
-  outputs: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100), state: z.enum(['ready', 'reconnect']),
-  fields: Fields.optional(),
-  aws: AwsConnectionInfo.optional(),
-}).strict();
-
 export async function connectionMetadata(state: ConnectionState, facts: ConnectionFactValues = connectionFacts(state)) {
   const { outputs } = connectionMethod(state.method);
   const fields = state.method.kind !== 'aws' && state.fields ? visibleConnectionFields(state.method.config.fields, state.fields) : {};
@@ -90,6 +78,12 @@ export async function connectionMetadata(state: ConnectionState, facts: Connecti
     ...facts.details,
   });
 }
+// What is kept beside the sealed tokens of an item that holds this connection, or beside an application's credentials:
+// each is the item's one hidden value, as large as what is sealed.
+export const connectionItem = (connection: z.infer<typeof ConnectionMetadata>, bytes: Uint8Array): ItemMetadata =>
+  ItemData.parse({ values: [{ name: connectionValue, hidden: true, bytes: bytes.byteLength }], connection });
+export const applicationItem = (application: z.infer<typeof ApplicationMetadata>, bytes: Uint8Array): ItemMetadata =>
+  ItemData.parse({ values: [{ name: applicationValue, hidden: true, bytes: bytes.byteLength }], application });
 
 // The account a connection's sealed document names, which only its holders can read. The server stores it as given; it
 // carries no authority. What a connection's method and settings are called is read from the method.
@@ -121,7 +115,7 @@ export function withMethod(kept: unknown, methodId: unknown, method: MethodDescr
   if (!state?.success) fail(409, 'reconnect_required', 'Reconnect this service with the current connection format.');
   return state.data;
 }
-// A connection opened with the method its metadata names.
+// A connection opened with the method its item names.
 export const openConnection = (bytes: Uint8Array, metadata: Record<string, unknown>, method: MethodDescription) =>
-  withMethod(JSON.parse(decode(bytes)), metadata.methodId, method);
+  withMethod(JSON.parse(decode(bytes)), ItemData.parse(metadata).connection?.methodId, method);
 

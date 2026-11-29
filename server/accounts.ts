@@ -2,11 +2,10 @@ import { randomUUID } from 'node:crypto';
 import type { Actor } from './authorization.js';
 import { principal } from './authorization.js';
 import type { Context } from './context.js';
+import { connectionOf } from './resources.js';
 import type { ResourceRow } from './resources.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import { fail } from './errors.js';
-import { isProtected } from '../shared/protected.js';
-import type { ProtectedKindName } from '../shared/protected.js';
 
 export class Accounts {
   constructor(readonly context: Context) {}
@@ -15,7 +14,7 @@ export class Accounts {
     await c.authorization.requirePrincipal(actor, id, 'export');
     yield JSON.stringify({
       format: 'foundation',
-      version: 7,
+      version: 8,
       exportedAt: new Date().toISOString(),
       principal: await c.principals.view(actor, await c.principals.get(id)),
       mergedIdentities: await c.db.all('SELECT id,name,public_key AS "publicKey",retired_at AS "retiredAt" FROM principals WHERE merged_into=$1 ORDER BY retired_at,id', [id]),
@@ -31,7 +30,7 @@ export class Accounts {
           type: 'resource',
           resource: await c.resources.view(actor, row),
         };
-        if (isProtected(row.kind)) {
+        if (row.kind === 'item') {
           const content = await c.db.one<{ content: unknown }>('SELECT content FROM resource_custody WHERE resource_id=$1', [row.id]);
           if (content) entry.custody = content.content;
         }
@@ -73,7 +72,7 @@ export class Accounts {
     const children = await c.db.one('SELECT 1 FROM principals WHERE owner_id=$1 LIMIT 1', [id]);
     if (children) fail(409, 'owned_principals', 'Transfer or delete owned principals first.');
     const rows = await c.db.all<ResourceRow>('SELECT * FROM resources WHERE owner_id=$1', [id]);
-    if (rows.some((row) => row.kind === 'connection'))
+    if (rows.some((row) => connectionOf(row)))
       fail(409, 'connections_active', 'Disconnect services before deleting this principal.');
     // The database keeps object cleanup jobs after the owning resource is removed.
     await c.db.transaction(async (connection) => {
@@ -137,9 +136,8 @@ export class Accounts {
       id,
       from: { id: from.id, name: from.name, publicKey: from.public_key },
       resources: await Promise.all(resources.map((row) => this.context.resources.view({ id: from.id }, row))),
-      protectedItems: [...await Promise.all(resources.filter(row => isProtected(row.kind))
-        .map(async row => ({ id: row.id, kind: row.kind as ProtectedKindName, version: row.version,
-          content: await this.context.custody.get(row.id) })))],
+      protectedItems: [...await Promise.all(resources.filter(row => row.kind === 'item')
+        .map(async row => ({ id: row.id, version: row.version, content: await this.context.custody.get(row.id) })))],
       // What the other account holds passes to this one, sealed for whoever uses what this one holds.
       recipients: await this.context.custody.ownerRecipients(actor.id),
     };
@@ -167,7 +165,7 @@ export class Accounts {
     const rows = await c.db.all<ResourceRow>('SELECT * FROM resources WHERE owner_id=$1', [from.id]);
     const children = await c.db.one('SELECT 1 FROM principals WHERE owner_id=$1 LIMIT 1', [from.id]);
     if (children) fail(409, 'owned_principals', 'Transfer owned principals before merging accounts.');
-    for (const row of rows.filter(row => isProtected(row.kind))) {
+    for (const row of rows.filter(row => row.kind === 'item')) {
       const update = contents[row.id];
       if (!update || update.version !== row.version)
         fail(409, 'rekey_required', 'Unlock both accounts and seal protected items for the new owner.');
@@ -184,18 +182,19 @@ export class Accounts {
       ]);
       for (const row of rows) {
         let name = row.name;
+        // A name is taken by what else its owner holds of the kind, except among items that hold connections.
         if (
-          await c.db.one(
-            'SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3',
+          !connectionOf(row) && await c.db.one(
+            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT data ? 'connection'",
             [to.id, row.kind, name],
             connection,
           )
         )
           name = name.slice(0, 150) + ' · ' + row.id;
-        if (isProtected(row.kind)) {
+        if (row.kind === 'item') {
           // Both accounts are this person's: the one merged into agrees to receive what the other passes on.
           await c.custody.transfer({ id: from.id, credentialId: proof.credentialId, agreedBy: to.id }, to.id,
-            { ...contents[row.id]!, id: row.id, name, kind: row.kind, ownerId: to.id }, connection);
+            { ...contents[row.id]!, id: row.id, name, ownerId: to.id }, connection);
         } else {
           await c.resources.changeOwner(row, to.id, connection, name);
         }

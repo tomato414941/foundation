@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { connectionOf } from '../../shared/contracts';
 import type { CatalogConnectionMethod } from '../../shared/contracts';
 import { DEVICE_CODE_GRANT } from '../../shared/contracts';
 import { connectionMethod, selectScopes } from '../../shared/connection-methods';
@@ -36,7 +37,7 @@ export function OAuthConnectionFields(props: ConnectionFieldsProps) {
     {method && spec && <>
       {props.compact && props.preparedScopes ? <PreparedConnectionScopes method={method} scopes={props.preparedScopes} />
         : servicePreparation(method).scopes && <InputField name="scopes" label={t('scopes')}
-        defaultValue={selectScopes(spec.scopes, props.preparedScopes ?? (existing?.kind === 'connection' ? existing.data.scopes : undefined)).join(' ')}
+        defaultValue={selectScopes(spec.scopes, props.preparedScopes ?? connectionOf(existing)?.scopes).join(' ')}
         readOnly={!!props.preparedScopes} required={servicePreparation(method).scopesRequired} hint={requiredScopes.length ? t('scopesHelp') + ' ' + t('requiredScopesHelp', { scopes: requiredScopes.join(', ') }) : t('scopesHelp')} />}
       {!props.compact && spec.scopes.docs && <ExternalLink href={spec.scopes.docs}>{t('docs')}</ExternalLink>}
     </>}

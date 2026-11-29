@@ -144,7 +144,7 @@ test('CLIで登録してアイテムを保存し、コマンドへ渡して出�
   assert.deepEqual(JSON.parse(openedResult.stdout), { path: opened, sealed: [] });
   assert.equal((await stat(opened)).mode & 0o777, 0o600);
   const entries = (await readFile(opened, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 7]);
+  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 8]);
   const openedResource = entries.find(item => item.type === 'resource');
   assert.equal(openedResource.custody, undefined);
   assert.deepEqual(openedResource.values.map((value: { name: string; content: string }) =>
@@ -322,7 +322,7 @@ test('発行されたキーでログインした CLI は本人として入り、
   assert.equal(initialized.code, 0, initialized.stderr);
   assert.equal(JSON.parse(initialized.stdout).principal.id, person.actor.id);
   const id = randomUUID();
-  await c.context.custody.put(person.actor, { id, name: 'Browser item', kind: 'item', ownerId: person.actor.id,
+  await c.context.custody.put(person.actor, { id, name: 'Browser item', ownerId: person.actor.id,
     content: await sealItemValue('sealed elsewhere', [person.keys], 1) });
   const read = await c.run(['read', id]);
   assert.equal(read.code, 0, read.stderr);
@@ -434,9 +434,9 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   assert.equal(listed.code, 0, listed.stderr);
   const [first, second, third] = JSON.parse(listed.stdout);
   assert.deepEqual(first, { id: own.id, kind: 'item', name: 'Machine login', owner: 'Asking machine', values: ['account', 'password'] });
-  assert.deepEqual({ ...second, services: second.services.length }, { id: connection.id, kind: 'connection', name: 'Render REST',
+  assert.deepEqual(second, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
+  assert.deepEqual({ ...third, services: third.services.length }, { id: connection.id, kind: 'item', name: 'Render REST',
     owner: 'Key owner', services: 1, outputs: ['RENDER_API_KEY'], state: 'ready' });
-  assert.deepEqual(third, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
   // One thing to a line between the brackets, and nothing a value holds.
   assert.equal(listed.stdout.trim().split('\n').length, 5);
   assert.doesNotMatch(listed.stdout, /secret-value|render-connection-secret|machine@example\.test/);
@@ -446,12 +446,13 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
     return (JSON.parse(result.stdout) as Array<{ name: string }>).map(item => item.name);
   };
   assert.deepEqual(await names('render'), ['Render REST']);
-  assert.deepEqual(await names('--kind', 'item'), ['Machine login', 'Owner note']);
-  assert.deepEqual(await names('--owner', owner.actor.id), ['Render REST', 'Owner note']);
+  assert.deepEqual(await names('--kind', 'item'), ['Machine login', 'Owner note', 'Render REST']);
+  assert.deepEqual(await names('--kind', 'method'), []);
+  assert.deepEqual(await names('--owner', owner.actor.id), ['Owner note', 'Render REST']);
   assert.deepEqual(await names('nothing of this name'), []);
   const unknown = await c.run(['list', '--kind', 'key']);
   assert.equal(unknown.code, 1);
-  assert.match(unknown.stderr, /Choose a kind: item, connection/);
+  assert.match(unknown.stderr, /Choose a kind: item, service/);
 });
 
 for (const [methodId, output, first, next] of [
@@ -596,7 +597,7 @@ test('CLIで完了済みの接続を続けると、同じ接続IDを受け取る
   const again = await c.run(['connect', 'continue', connected.id]);
   assert.equal(again.code, 0, again.stderr);
   assert.deepEqual(JSON.parse(again.stdout), connected);
-  const listed = await c.run(['api', 'GET', '/api/principals/' + JSON.parse(initialized.stdout).principal.id + '/resources?kind=connection']);
+  const listed = await c.run(['api', 'GET', '/api/principals/' + JSON.parse(initialized.stdout).principal.id + '/resources?holding=connection']);
   assert.equal(listed.code, 0, listed.stderr);
   assert.deepEqual(JSON.parse(listed.stdout).items.map((item: { id: string }) => item.id), [connected.connectionId]);
 });
@@ -643,7 +644,7 @@ test('委任先のCLIは、持ち主のアプリでGitHubの認可を自分で�
   const status = await c.run(['status']);
   assert.equal(status.code, 0, status.stderr);
   const owned = JSON.parse(status.stdout).principals.find((principal: { id: string }) => principal.id === owner.actor.id);
-  assert.deepEqual([owned.permissions, owned.items.connection], [['read', 'use'], ['read', 'update', 'delete', 'reveal']]);
+  assert.deepEqual([owned.permissions, owned.items.item], [['read', 'use'], ['read', 'update', 'delete', 'reveal']]);
 });
 
 test('ブラウザで最後までつなげない接続は、接続を開けてよい機械がその操作の続きを自分で始め、ほかの人を入れる接続は持ち主に残す', async t => {
@@ -678,7 +679,7 @@ test('持ち主が保存したサービスなしのHTTP接続のURLとトーク�
     { fields: { url: 'https://receiver.example/private-hook', token: 'cli-private-bearer' } })).id };
   const resource = await c.run(['api', 'GET', '/api/resources/' + connected.connectionId]);
   assert.equal(resource.code, 0, resource.stderr);
-  assert.deepEqual(JSON.parse(resource.stdout).data.services, []);
+  assert.deepEqual(JSON.parse(resource.stdout).data.connection.services, []);
   const used = await c.run(['exec', '--inputs', JSON.stringify([
     { name: 'URL', source: { id: connected.connectionId, output: 'URL' } },
     { name: 'TOKEN', source: { id: connected.connectionId, output: 'TOKEN' } },

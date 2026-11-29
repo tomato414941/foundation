@@ -26,7 +26,7 @@ export function OperationResult({ invocation, value }: { invocation: OperationCa
   if (principal.success) return <Button asChild variant="outline"><Link to={'/p/' + principal.data.id}>{principal.data.name}</Link></Button>;
   if (value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'connected' &&
     typeof value.id === 'string' && typeof invocation.input.ownerId === 'string')
-    return <Button asChild variant="outline"><Link to={resourcePath({ ownerId: invocation.input.ownerId, kind: 'connection', id: value.id })}>{t('operationOpenConnection')}</Link></Button>;
+    return <Button asChild variant="outline"><Link to={resourcePath({ ownerId: invocation.input.ownerId, kind: 'item', id: value.id })}>{t('operationOpenConnection')}</Link></Button>;
   if (typeof value === 'string') return value ? <OutputText text={value} /> : <p className="text-muted-foreground">{t('operationNoTextOutput')}</p>;
   return <JsonView value={value} />;
 }

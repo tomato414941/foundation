@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -8,8 +9,8 @@ test('Resendの送信専用キーを暗号化して保存し、同じ接続の�
   const used = async (id: string) =>
     (await f.inputs([{ name: 'RESEND_API_KEY', source: { id, output: 'RESEND_API_KEY' } }])).environment.RESEND_API_KEY;
   const original = await f.saveConnection({ methodId: 'resend:api_key', name: 'Resend delivery', fields: { token: key } });
-  if (original.kind !== 'connection') throw new Error('Expected a saved connection.');
-  assert.deepEqual(original.data.services, [{ id: 'resend', name: 'Resend' }]);
+  if (!holdsConnection(original)) throw new Error('Expected a saved connection.');
+  assert.deepEqual(original.data.connection.services, [{ id: 'resend', name: 'Resend' }]);
   const encrypted = await f.client.read(original.id);
   assert.equal(JSON.stringify({ original, content: encrypted.content }).includes(key), false);
   assert.equal(await used(original.id), key);

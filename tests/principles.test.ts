@@ -5,9 +5,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { z } from 'zod';
 import { flowFixture, jsonResponse } from './flow-support.js';
 import { encode } from '../shared/encryption.js';
-import { Resource } from '../shared/contracts.js';
-import { ProtectedKinds } from '../shared/protected.js';
-import type { ProtectedKindName } from '../shared/protected.js';
+import { Resource, itemStandings, standingOf } from '../shared/contracts.js';
 import { OperationClient } from '../shared/operation-client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
@@ -24,42 +22,45 @@ type Flow = Awaited<ReturnType<typeof flowFixture>>;
 // readers open.
 const ways = {
   // A value entered by its owner, kept as the hidden value of an item.
-  item: { kind: 'item', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
+  item: { standing: 'values', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
     { name: 'item.save', input: { ownerId: f.owner.actor.id, name, values: [{ name: 'value', hidden: true }] } },
     { values: [{ name: 'value', value: encode('the same value') }] }))) },
   // A private key entered for a connection to a server over SSH.
-  ssh: { kind: 'connection', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
+  ssh: { standing: 'connection', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
     fields: { host: 'server.example.test', user: 'deploy',
       privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----\n' } })).id) },
   // An API key entered for a connection.
-  connection: { kind: 'connection', deposit: async (f: Flow, name: string) =>
+  connection: { standing: 'connection', deposit: async (f: Flow, name: string) =>
     item(f, (await f.saveConnection({ methodId: 'cloudrift:api_key', name, fields: { token: 'the-same-token' } })).id) },
   // An API key entered for a connection through a connection method of the name given.
-  method: { kind: 'connection', deposit: async (f: Flow, name: string) => {
+  method: { standing: 'connection', deposit: async (f: Flow, name: string) => {
     const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
       body: { kind: 'method', name, definition: await f.method('cloudrift:api_key') } }, Resource);
     return item(f, (await f.saveConnection({ methodId: method.id, fields: { token: 'the-same-token' } })).id);
   } },
   // An application's client secret.
-  app: { kind: 'app', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
+  app: { standing: 'application', deposit: async (f: Flow, name: string) => item(f, saved(await f.operations.perform(
     { name: 'app.save', input: { ownerId: f.owner.actor.id, name, methodId: 'github:oauth', clientId: 'the-same-client' } },
     { clientSecret: 'the-same-secret', fields: {} }))) },
-} satisfies Record<string, { kind: ProtectedKindName; deposit: (f: Flow, name: string) => Promise<Opened> }>;
+} satisfies Record<string, { standing: Standing; deposit: (f: Flow, name: string) => Promise<Opened> }>;
 type Way = keyof typeof ways;
-type Opened = { kind: string; content: Uint8Array };
-// A way of making each kind of item that keeps sealed content: a new kind does not compile until one is given above.
-const madeBy: Record<ProtectedKindName, Way> = { item: 'item', connection: 'connection', app: 'app' };
+type Standing = (typeof itemStandings)[number];
+type Opened = { standing: Standing; content: Uint8Array };
+// A way of making each thing an item is to a service, which seals differently: a new one does not compile until a way is
+// given above.
+const madeBy: Record<Standing, Way> = { values: 'item', connection: 'connection', application: 'app' };
 
 function saved(result: unknown) {
   const resource = (result as { kind?: string; resource?: { id: string } }).resource;
   if ((result as { kind?: string }).kind !== 'saved' || !resource) throw new Error('Expected a saved item.');
   return resource.id;
 }
-// An item as its reader opens it: its kind, and the content sealed for it.
+// An item as its reader opens it: what it is to a service, and the content sealed for it.
 async function item(f: Flow, id: string): Promise<Opened> {
   const resource = await f.client.api.json('/api/resources/' + id, {}, Resource);
-  const { content } = await f.client.read(id);
-  return { kind: resource.kind, content: resource.kind === 'item' ? (await f.client.itemValue(content)).bytes : await f.client.open(content) };
+  if (resource.kind !== 'item') throw new Error('Expected an item.');
+  const { content } = await f.client.read(id), standing = standingOf(resource.data);
+  return { standing, content: standing === 'values' ? (await f.client.itemValue(content)).bytes : await f.client.value(content, standing) };
 }
 // Deposits in a database of its own, with the randomness the client draws fixed, so that two deposits differ only in
 // the name. Ids drawn this way repeat between the two deposits, which is why they never share a database. Every request
@@ -85,7 +86,7 @@ async function depositAlone(deposit: (f: Flow, name: string) => Promise<Opened>,
   try {
     Object.assign(random, { getRandomValues, randomUUID });
     const opened = await deposit(f, name);
-    return { kind: opened.kind, content: Buffer.from(opened.content) };
+    return { standing: opened.standing, content: Buffer.from(opened.content) };
   } finally {
     delete (random as Partial<Crypto>).getRandomValues; delete (random as Partial<Crypto>).randomUUID;
     await f.close();
@@ -96,14 +97,14 @@ for (const way of Object.keys(ways) as Way[]) {
   test(`同じものを違う名前で預けると、封じる中身は同じになる（${way}）`, async () => {
     const first = await depositAlone(ways[way].deposit, 'Alpha');
     const second = await depositAlone(ways[way].deposit, 'ベータ, the second name');
-    assert.equal(first.kind, ways[way].kind);
+    assert.equal(first.standing, ways[way].standing);
     assert.deepEqual(second.content, first.content);
   });
 }
 
 test('封をする種類のそれぞれを、その種類を作る預け方で確かめる', () => {
-  assert.deepEqual(Object.keys(madeBy).sort(), [...ProtectedKinds].sort());
-  for (const kind of ProtectedKinds) assert.equal(ways[madeBy[kind]].kind, kind);
+  assert.deepEqual(Object.keys(madeBy).sort(), [...itemStandings].sort());
+  for (const standing of itemStandings) assert.equal(ways[madeBy[standing]].standing, standing);
 });
 
 // Why: the user decided that a seal holds only what it cannot do without. A connection being made once had its progress

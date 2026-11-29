@@ -168,7 +168,7 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_role("listbox")).to_be_hidden()
 
     def application(self, page, principal, method_id, client_id, client_secret, fields=(), name="Connection application"):
-        page.goto(f"{ORIGIN}/p/{principal['id']}/apps/new?method={method_id}")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=application&method={method_id}")
         page.get_by_role("textbox", name="名前", exact=True).fill(name)
         page.get_by_label("Application Key" if method_id == "ovh:consumer_key" else "クライアントID", exact=True).fill(client_id)
         page.get_by_label("Application Secret" if method_id == "ovh:consumer_key" else "クライアントシークレット", exact=True).fill(client_secret)
@@ -183,7 +183,7 @@ class BrowserTests(unittest.TestCase):
 
     def saved_connection(self, page, name):
         expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible(timeout=15000)
-        page.wait_for_url("**/services/*")
+        page.wait_for_url("**/items/*")
         return page.request.get(ORIGIN + "/api/resources/" + page.url.rsplit("/", 1)[1]).json()
 
     def google_connection(self, page, principal):
@@ -199,7 +199,7 @@ class BrowserTests(unittest.TestCase):
                 headers={"access-control-allow-origin": ORIGIN})
         page.context.route("https://oauth2.googleapis.com/token", exchange)
         self.application(page, principal, "google:oauth", "request-google-client", "request-google-secret")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?method=google:oauth")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&method=google:oauth")
         page.get_by_role("textbox", name="名前", exact=True).fill("Mail account")
         page.get_by_role("textbox", name="スコープ", exact=True).fill("https://www.googleapis.com/auth/gmail.readonly")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -923,7 +923,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_サービス接続とプリンシパルを作成して委任する(self):
         page, principal = self.passkey_account()
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection")
         self.select(page, "サービス", "AWS")
         self.select(page, "サービス", "GitHub")
         page.get_by_role("textbox", name="名前", exact=True).fill("GitHub test")
@@ -945,7 +945,7 @@ class BrowserTests(unittest.TestCase):
         page, principal = self.passkey_account("Compute account")
         for service in ["Vultr", "RunPod", "Vast.ai"]:
             with self.subTest(service=service):
-                page.goto(f"{ORIGIN}/p/{principal['id']}/services/new")
+                page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection")
                 self.select(page, "サービス", service)
                 name = service + " API"
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
@@ -966,7 +966,7 @@ class BrowserTests(unittest.TestCase):
             ("project-token", "プロジェクトトークンを入力", "プロジェクトトークン", "Railway project API"),
         ]:
             with self.subTest(method=method):
-                page.goto(root + "/services/new?service=railway")
+                page.goto(root + "/items/new?as=connection&service=railway")
                 self.select(page, "接続方法", choice)
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 page.get_by_label(label, exact=True).fill("railway-browser-test-token")
@@ -975,8 +975,8 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / ("railway-" + method + "-input-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], "railway:" + method)
-                self.assertEqual(saved["data"]["services"], [{"id": "railway", "name": "Railway"}])
+                self.assertEqual(saved["data"]["connection"]["methodId"], "railway:" + method)
+                self.assertEqual(saved["data"]["connection"]["services"], [{"id": "railway", "name": "Railway"}])
                 saved_ids.append(saved["id"])
                 page.get_by_role("link", name="再接続", exact=True).click()
                 page.get_by_label(label, exact=True).fill("railway-browser-updated-token")
@@ -986,7 +986,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_Vercelのアクセストークンを登録して再接続する(self):
         page, principal = self.passkey_account("Vercel account")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection")
         self.select(page, "サービス", "Vercel")
         page.get_by_role("textbox", name="名前", exact=True).fill("Vercel projects")
         token = page.get_by_label("アクセストークン", exact=True)
@@ -997,7 +997,7 @@ class BrowserTests(unittest.TestCase):
         page.screenshot(path=str(ARTIFACTS / "vercel-connection-input-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "Vercel projects")
-        self.assertEqual(saved["data"]["services"], [{"id": "vercel", "name": "Vercel"}])
+        self.assertEqual(saved["data"]["connection"]["services"], [{"id": "vercel", "name": "Vercel"}])
         page.get_by_role("link", name="再接続", exact=True).click()
         page.get_by_label("アクセストークン", exact=True).fill("vercel-browser-updated-token")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -1009,12 +1009,12 @@ class BrowserTests(unittest.TestCase):
         expect(dialog).to_contain_text("サービス側で認証情報を無効にするには、サービスの管理画面で操作してください。")
         page.screenshot(path=str(ARTIFACTS / "vercel-connection-disconnect-ja.png"), full_page=True)
         dialog.get_by_role("button", name="接続を解除", exact=True).click()
-        page.wait_for_url(f"**/p/{principal['id']}/services")
+        page.wait_for_url(f"**/p/{principal['id']}/items")
         self.assertEqual(page.request.get(ORIGIN + "/api/resources/" + saved["id"]).status, 404)
 
     def test_TailscaleのAPIアクセストークンを登録して再接続する(self):
         page, principal = self.passkey_account("Tailscale account")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection")
         self.select(page, "サービス", "Tailscale")
         page.get_by_role("textbox", name="名前", exact=True).fill("Tailnet admin")
         token = page.get_by_label("APIアクセストークン", exact=True)
@@ -1025,7 +1025,7 @@ class BrowserTests(unittest.TestCase):
         page.screenshot(path=str(ARTIFACTS / "tailscale-connection-input-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "Tailnet admin")
-        self.assertEqual(saved["data"]["services"], [{"id": "tailscale", "name": "Tailscale"}])
+        self.assertEqual(saved["data"]["connection"]["services"], [{"id": "tailscale", "name": "Tailscale"}])
         page.get_by_role("link", name="再接続", exact=True).click()
         page.get_by_label("APIアクセストークン", exact=True).fill("tskey-api-browser-updated-token")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -1041,7 +1041,7 @@ class BrowserTests(unittest.TestCase):
             ("admin_key", "Admin APIキーを入力", "OpenAI administration", [("Admin APIキー", "sk-admin-test"), ("組織ID（任意）", "org-test")]),
         ]:
             with self.subTest(name=name):
-                page.goto(root + "/services/new?service=openai")
+                page.goto(root + "/items/new?as=connection&service=openai")
                 self.select(page, "接続方法", choice)
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 for label, value in fields:
@@ -1051,32 +1051,32 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / ("openai-" + method + "-input-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], "openai:" + method)
-                self.assertEqual(saved["data"]["services"], [{"id": "openai", "name": "OpenAI"}])
+                self.assertEqual(saved["data"]["connection"]["methodId"], "openai:" + method)
+                self.assertEqual(saved["data"]["connection"]["services"], [{"id": "openai", "name": "OpenAI"}])
                 saved_ids.append(saved["id"])
         self.assertEqual(len(set(saved_ids)), 3)
-        page.goto(root + "/services/" + saved_ids[0])
+        page.goto(root + "/items/" + saved_ids[0])
         page.get_by_role("link", name="APIキーを変更", exact=True).click()
         page.get_by_label("APIキー", exact=True).fill("sk-test-updated-development")
         page.get_by_role("button", name="保存", exact=True).click()
         updated = self.saved_connection(page, "OpenAI development")
         self.assertEqual(updated["id"], saved_ids[0])
-        self.assertEqual(updated["data"]["fields"]["projectId"], "proj_development")
-        page.goto(root + "/services")
+        self.assertEqual(updated["data"]["connection"]["fields"]["projectId"], "proj_development")
+        page.goto(root + "/items")
         for name in ["OpenAI development", "OpenAI production", "OpenAI administration"]:
             expect(page.get_by_role("link", name=name, exact=True)).to_be_visible()
 
     def test_FlyのAPIトークンを画面で保存し同じ接続を更新する(self):
         page, principal = self.passkey_account("Fly connection owner")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=fly")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=fly")
         page.get_by_role("textbox", name="名前", exact=True).fill("Fly deployment")
         page.get_by_label("APIトークン", exact=True).fill("FlyV1 fm2_browser_token,fm2_discharge")
         print("Rendered Fly connection: " + page.locator("main").inner_text(), flush=True)
         page.screenshot(path=str(ARTIFACTS / "fly-token-input-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "Fly deployment")
-        self.assertEqual(saved["data"]["methodId"], "fly:token")
-        self.assertEqual(saved["data"]["services"], [{"id": "fly", "name": "Fly.io"}])
+        self.assertEqual(saved["data"]["connection"]["methodId"], "fly:token")
+        self.assertEqual(saved["data"]["connection"]["services"], [{"id": "fly", "name": "Fly.io"}])
         page.get_by_role("link", name="再接続", exact=True).click()
         page.get_by_label("APIトークン", exact=True).fill("FlyV1 fm2_updated_browser_token")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -1084,7 +1084,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_ResendのAPIキーを画面で保存し同じ接続を更新する(self):
         page, principal = self.passkey_account("Resend connection owner")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=resend")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=resend")
         page.get_by_role("textbox", name="名前", exact=True).fill("Resend delivery")
         page.get_by_label("APIキー", exact=True).fill("re_browser_test_key")
         print("Rendered Resend connection: " + page.locator("main").inner_text(), flush=True)
@@ -1094,8 +1094,8 @@ class BrowserTests(unittest.TestCase):
         page.screenshot(path=str(ARTIFACTS / "resend-api-key-mobile-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "Resend delivery")
-        self.assertEqual(saved["data"]["methodId"], "resend:api_key")
-        self.assertEqual(saved["data"]["services"], [{"id": "resend", "name": "Resend"}])
+        self.assertEqual(saved["data"]["connection"]["methodId"], "resend:api_key")
+        self.assertEqual(saved["data"]["connection"]["services"], [{"id": "resend", "name": "Resend"}])
         page.get_by_role("link", name="APIキーを変更", exact=True).click()
         page.get_by_label("APIキー", exact=True).fill("re_updated_browser_test_key")
         page.get_by_role("button", name="保存", exact=True).click()
@@ -1103,7 +1103,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_CloudRiftのAPIキーを画面で保存し同じ接続を更新する(self):
         page, principal = self.passkey_account("CloudRift connection owner")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=cloudrift")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
         page.get_by_role("textbox", name="名前", exact=True).fill("CloudRift compute")
         page.get_by_label("APIキー", exact=True).fill("cloudrift_browser_test_key")
         print("Rendered CloudRift connection: " + page.locator("main").inner_text(), flush=True)
@@ -1113,8 +1113,8 @@ class BrowserTests(unittest.TestCase):
         page.screenshot(path=str(ARTIFACTS / "cloudrift-api-key-mobile-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "CloudRift compute")
-        self.assertEqual(saved["data"]["methodId"], "cloudrift:api_key")
-        self.assertEqual(saved["data"]["services"], [{"id": "cloudrift", "name": "CloudRift"}])
+        self.assertEqual(saved["data"]["connection"]["methodId"], "cloudrift:api_key")
+        self.assertEqual(saved["data"]["connection"]["services"], [{"id": "cloudrift", "name": "CloudRift"}])
         info = page.get_by_role("button", name="接続情報", exact=True)
         expect(info).to_have_attribute("aria-expanded", "false")
         expect(page.get_by_role("link", name="共有", exact=True)).to_be_visible()
@@ -1147,7 +1147,7 @@ class BrowserTests(unittest.TestCase):
         relation = reader.request.post(ORIGIN + "/api/relations", headers={"origin": ORIGIN}, data={
             "subjectId": principal["id"], "relation": "reader", "objectId": recipient["id"]})
         self.assertTrue(relation.ok, relation.text())
-        owner.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=cloudrift")
+        owner.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
         owner.get_by_label("APIキー", exact=True).fill("shared-connection-test-key")
         owner.get_by_role("button", name="接続する", exact=True).click()
         item = self.saved_connection(owner, "CloudRift")
@@ -1194,7 +1194,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(content.ok, content.text())
         jwk = json.dumps(recipient["publicKey"], sort_keys=True, separators=(",", ":")).encode()
         thumbprint = base64.urlsafe_b64encode(hashlib.sha256(jwk).digest()).decode().rstrip("=")
-        self.assertIn(thumbprint, [entry["header"]["kid"] for entry in content.json()["content"]["sealed"]["recipients"]])
+        self.assertIn(thumbprint, [entry["header"]["kid"] for entry in content.json()["content"]["values"][0]["sealed"]["recipients"]])
         self.assertNotIn("update", reader.request.get(resource).json()["permissions"])
 
         edit.click()
@@ -1217,7 +1217,7 @@ class BrowserTests(unittest.TestCase):
         ]:
             with self.subTest(method=method):
                 name = "Anthropic " + method
-                page.goto(root + "/services/new?service=anthropic")
+                page.goto(root + "/items/new?as=connection&service=anthropic")
                 self.select(page, "接続方法", choice)
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 page.get_by_label(label, exact=True).fill("private-anthropic-browser-key")
@@ -1225,8 +1225,8 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / ("anthropic-" + method + "-input-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], "anthropic:" + method)
-                self.assertEqual(saved["data"]["services"], [{"id": "anthropic", "name": "Anthropic"}])
+                self.assertEqual(saved["data"]["connection"]["methodId"], "anthropic:" + method)
+                self.assertEqual(saved["data"]["connection"]["services"], [{"id": "anthropic", "name": "Anthropic"}])
                 page.get_by_role("link", name=label + "を変更", exact=True).click()
                 page.get_by_label(label, exact=True).fill("updated-anthropic-browser-key")
                 page.get_by_role("button", name="保存", exact=True).click()
@@ -1240,7 +1240,7 @@ class BrowserTests(unittest.TestCase):
             ("HTTP API", "proxy-token", "Modal HTTP", [("Proxy Token ID", "wk-test"), ("Proxy Token Secret", "ws-test-secret")]),
         ]:
             with self.subTest(target=target):
-                page.goto(root + "/services/new?service=modal")
+                page.goto(root + "/items/new?as=connection&service=modal")
                 self.select(page, "接続先", target)
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 for label, value in fields:
@@ -1249,8 +1249,8 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / ("modal-" + method + "-input-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], "modal:" + method)
-                self.assertEqual(saved["data"]["services"], [{"id": "modal", "name": "Modal"}])
+                self.assertEqual(saved["data"]["connection"]["methodId"], "modal:" + method)
+                self.assertEqual(saved["data"]["connection"]["services"], [{"id": "modal", "name": "Modal"}])
                 path = page.url
                 page.get_by_role("link", name="再接続", exact=True).click()
                 page.get_by_label(fields[1][0], exact=True).fill("updated-modal-secret")
@@ -1265,7 +1265,7 @@ class BrowserTests(unittest.TestCase):
             ("hetzner", "s3", "Hetzner storage"), ("hetzner", "robot-basic", "Robot account"),
         ]:
             with self.subTest(method=service + ":" + method):
-                page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service={service}&method={service}:{method}")
+                page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service={service}&method={service}:{method}")
                 expect(page.get_by_role("combobox", name="接続先", exact=True)).to_be_visible()
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 if method == "s3":
@@ -1280,11 +1280,11 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / (service + "-" + method + "-input-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], service + ":" + method)
+                self.assertEqual(saved["data"]["connection"]["methodId"], service + ":" + method)
 
     def test_Vultrのロールで認証元に合わせた入力を選んで保存する(self):
         page, principal = self.passkey_account("Role account")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=vultr&method=vultr:role")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=vultr&method=vultr:role")
         self.select(page, "認証元", "OIDC認証")
         page.get_by_label("IAMロールID", exact=True).fill("role-test-id")
         page.get_by_label("OIDC発行者ID", exact=True).fill("issuer-test-id")
@@ -1293,7 +1293,7 @@ class BrowserTests(unittest.TestCase):
         page.screenshot(path=str(ARTIFACTS / "vultr-role-input-ja.png"), full_page=True)
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "Vultr role")
-        self.assertEqual(saved["data"]["fields"]["authentication"], "oidc")
+        self.assertEqual(saved["data"]["connection"]["fields"]["authentication"], "oidc")
 
     def test_RunPodのMCPでアプリを自動登録してブラウザ認証を完了する(self):
         page, principal = self.passkey_account("MCP account")
@@ -1315,7 +1315,7 @@ class BrowserTests(unittest.TestCase):
                           headers={"access-control-allow-origin": ORIGIN})
         page.context.route("https://mcp.getrunpod.io/register", register)
         page.context.route("https://mcp.getrunpod.io/token", exchange)
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service=runpod&method=runpod:mcp-oauth")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=runpod&method=runpod:mcp-oauth")
         page.get_by_role("textbox", name="名前", exact=True).fill("RunPod MCP")
         print("Rendered MCP connection: " + page.locator("main").inner_text(), flush=True)
         page.screenshot(path=str(ARTIFACTS / "runpod-mcp-input-ja.png"), full_page=True)
@@ -1325,7 +1325,7 @@ class BrowserTests(unittest.TestCase):
         state = parse_qs(urlparse(link.get_attribute("href")).query)["state"][0]
         page.goto(ORIGIN + "/oauth/callback?state=" + state + "&code=mcp-browser-code")
         saved = self.saved_connection(page, "RunPod MCP")
-        self.assertEqual(saved["data"]["methodId"], "runpod:mcp-oauth")
+        self.assertEqual(saved["data"]["connection"]["methodId"], "runpod:mcp-oauth")
         self.assertEqual(len(registrations), 1)
 
     def test_HFの登録を依頼して所有者の画面で完了しAIへ使用許可を渡して履歴を確認する(self):
@@ -1349,7 +1349,7 @@ class BrowserTests(unittest.TestCase):
         completed = performed(sender, asked["id"])
         self.assertEqual(completed["state"], "succeeded")
         connection_id = completed["result"]["id"]
-        connection_path = f"{ORIGIN}/p/{principal['id']}/services/{connection_id}"
+        connection_path = f"{ORIGIN}/p/{principal['id']}/items/{connection_id}"
         owner.goto(connection_path)
         expect(owner.get_by_role("heading", name="Hugging Face", exact=True)).to_be_visible()
         owner.screenshot(path=str(ARTIFACTS / "hf-connection-ja.png"), full_page=True)
@@ -1439,13 +1439,13 @@ class BrowserTests(unittest.TestCase):
         }, headers={"origin": ORIGIN})
         self.assertTrue(created.ok, created.text())
         child = created.json()
-        page.goto(f"{ORIGIN}/p/{child['id']}/services/new?method=github:token")
+        page.goto(f"{ORIGIN}/p/{child['id']}/items/new?as=connection&method=github:token")
         page.get_by_role("textbox", name="名前", exact=True).fill("AI GitHub connection")
         page.get_by_label("Personal access token").fill("test-provider-token")
         page.get_by_role("button", name="接続する", exact=True).click()
         expect(page.get_by_role("heading", name="AI GitHub connection", exact=True)).to_be_visible()
         connection_path = page.url
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items")
         row = page.get_by_role("row").filter(has=page.get_by_role("link", name="AI GitHub connection", exact=True))
         expect(row.get_by_text("所有者:", exact=False)).to_be_visible()
         expect(row.get_by_role("link", name="dev-us の AI", exact=True)).to_be_visible()
@@ -1476,7 +1476,7 @@ class BrowserTests(unittest.TestCase):
         page.get_by_role("button", name="作成", exact=True).click()
         expect(page.get_by_role("heading", name="Workspace sign-in", exact=True)).to_be_visible()
         method_id = page.url.rsplit("/", 1)[1]
-        page.goto(root + "/apps/new")
+        page.goto(root + "/items/new?as=application")
         self.select(page, "サービス", "サービスを指定しない")
         self.select(page, "接続方法", "Workspace sign-in")
         page.get_by_role("textbox", name="名前", exact=True).fill("Workspace application")
@@ -1486,11 +1486,11 @@ class BrowserTests(unittest.TestCase):
         page.get_by_role("button", name="作成", exact=True).click()
         expect(page.get_by_role("heading", name="Workspace application", exact=True)).to_be_visible()
         application = page.request.get(ORIGIN + "/api/resources/" + page.url.rsplit("/", 1)[1]).json()
-        self.assertEqual(application["data"]["methodId"], method_id)
+        self.assertEqual(application["data"]["application"]["methodId"], method_id)
         page.get_by_role("link", name="編集", exact=True).click()
         expect(page.get_by_label("Workspace", exact=False)).to_have_value("workspace-name")
         application_edit_path = page.url
-        page.goto(root + "/services/new?method=" + method_id)
+        page.goto(root + "/items/new?as=connection&method=" + method_id)
         expect(page.get_by_role("combobox", name="接続方法", exact=True)).to_have_text("Workspace sign-in")
         expect(page.get_by_role("combobox", name="接続用アプリ", exact=True)).to_have_text("Workspace application")
         expect(page.get_by_role("button", name="接続する", exact=True)).to_be_enabled()
@@ -1656,7 +1656,7 @@ class BrowserTests(unittest.TestCase):
                 if request.url.startswith(ORIGIN + "/api/") and request.method in ("POST", "PUT", "PATCH") else None)
         for method_id, name, values in cases:
             with self.subTest(method=method_id):
-                page.goto(root + "/services/new?method=" + method_id)
+                page.goto(root + "/items/new?as=connection&method=" + method_id)
                 page.get_by_role("textbox", name="名前", exact=True).fill(name)
                 if method_id.startswith("ovh:"):
                     self.select(page, "アカウントのAPI接続先", "CA")
@@ -1665,9 +1665,9 @@ class BrowserTests(unittest.TestCase):
                 page.screenshot(path=str(ARTIFACTS / (method_id.replace(":", "-") + "-registration-ja.png")), full_page=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 saved = self.saved_connection(page, name)
-                self.assertEqual(saved["data"]["methodId"], method_id)
+                self.assertEqual(saved["data"]["connection"]["methodId"], method_id)
                 if method_id.startswith("ovh:"):
-                    self.assertEqual(saved["data"]["fields"], {"apiRegion": "ca"})
+                    self.assertEqual(saved["data"]["connection"]["fields"], {"apiRegion": "ca"})
                 for label, value in values.items():
                     if label not in ("クライアントID", "Application Key"):
                         self.assertNotIn(value, "".join(bodies), "Credentials travel encrypted to Foundation")
@@ -1680,7 +1680,7 @@ class BrowserTests(unittest.TestCase):
     def test_AWSキーとロール設定をブラウザで保存して更新する(self):
         page, principal = self.passkey_account("AWS credential owner")
         root = f"{ORIGIN}/p/{principal['id']}"
-        page.goto(root + "/services/new?method=aws:authentication")
+        page.goto(root + "/items/new?as=connection&method=aws:authentication")
         page.get_by_role("textbox", name="名前", exact=True).fill("AWS keys")
         page.get_by_label("アクセスキーID", exact=True).fill("AKIABROWSERTEST")
         page.get_by_label("シークレットアクセスキー", exact=True).fill("browser-aws-secret")
@@ -1689,7 +1689,7 @@ class BrowserTests(unittest.TestCase):
         page.get_by_label("External ID", exact=True).fill("browser-external-id")
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "AWS keys")
-        self.assertEqual(saved["data"]["aws"]["roleArn"], "arn:aws:iam::123456789012:role/Example")
+        self.assertEqual(saved["data"]["connection"]["aws"]["roleArn"], "arn:aws:iam::123456789012:role/Example")
         path = page.url
         page.get_by_role("link", name="再接続", exact=True).click()
         expect(page.get_by_label("アクセスキーID", exact=True)).to_have_value("AKIABROWSERTEST")
@@ -1711,7 +1711,7 @@ class BrowserTests(unittest.TestCase):
                           headers={"access-control-allow-origin": ORIGIN, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "*"})
         page.context.route("https://oauth2.googleapis.com/token", exchange)
         self.application(page, principal, "google:oauth", "browser-google-client", "browser-google-secret")
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?method=google:oauth")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&method=google:oauth")
         page.get_by_role("textbox", name="名前", exact=True).fill("Google account")
         page.get_by_role("button", name="接続する", exact=True).click()
         link = page.get_by_role("link", name="サービスで認可する", exact=True)
@@ -1724,7 +1724,7 @@ class BrowserTests(unittest.TestCase):
         state = query["state"][0]
         page.goto(ORIGIN + "/oauth/callback?state=" + state + "&code=browser-google-code")
         saved = self.saved_connection(page, "Google account")
-        self.assertEqual(saved["data"]["methodId"], "google:oauth")
+        self.assertEqual(saved["data"]["connection"]["methodId"], "google:oauth")
         self.assertEqual(len(exchanges), 1)
         self.assertEqual(parse_qs(exchanges[0])["code"], ["browser-google-code"])
         page.screenshot(path=str(ARTIFACTS / "google-browser-registration-ja.png"), full_page=True)
@@ -1743,7 +1743,7 @@ class BrowserTests(unittest.TestCase):
         response = sender.request.post(ORIGIN + "/api/requests", data={"to": principal["id"],
             "message": "通知メールを確認するために、接続を再認証してください。", "operation": {"name": "connection.connect", "input": {
                 "ownerId": principal["id"], "methodId": "google:oauth", "connectionId": connection["id"],
-                "appId": connection["data"]["appId"], "name": connection["name"], "scopes": connection["data"]["scopes"]
+                "appId": connection["data"]["connection"]["appId"], "name": connection["name"], "scopes": connection["data"]["connection"]["scopes"]
             }}}, headers={"origin": ORIGIN})
         self.assertTrue(response.ok, response.text())
         asked = response.json()
@@ -1773,7 +1773,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(completed["result"]["id"], connection["id"])
         updated = owner.request.get(ORIGIN + "/api/resources/" + connection["id"]).json()
         self.assertEqual(updated["name"], connection["name"])
-        self.assertEqual(updated["data"]["scopes"], connection["data"]["scopes"])
+        self.assertEqual(updated["data"]["connection"]["scopes"], connection["data"]["connection"]["scopes"])
         self.assertGreater(updated["version"], connection["version"])
         self.assertEqual([item["code"] for item in exchanges], [["initial-google-code"], ["reconnect-google-code"]])
         owner.set_viewport_size({"width": 390, "height": 844})
@@ -1788,7 +1788,7 @@ class BrowserTests(unittest.TestCase):
         connection, exchanges = self.google_connection(owner, principal)
         body = {"to": principal["id"], "message": "メールの送信にも接続を使います。", "operation": {"name": "connection.connect", "input": {
             "ownerId": principal["id"], "methodId": "google:oauth", "connectionId": connection["id"],
-            "appId": connection["data"]["appId"], "name": connection["name"],
+            "appId": connection["data"]["connection"]["appId"], "name": connection["name"],
             "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"]
         }}}
         response = sender.request.post(ORIGIN + "/api/requests", data=body, headers={"origin": ORIGIN})
@@ -1803,7 +1803,7 @@ class BrowserTests(unittest.TestCase):
         expect(owner.get_by_role("heading", name="Googleの再接続を断りました", exact=True)).to_be_visible()
         self.assertEqual(sender.request.get(ORIGIN + "/api/requests/" + asked["id"]).json()["state"], "declined")
         self.assertEqual(owner.request.get(ORIGIN + "/api/resources/" + connection["id"]).json()["version"], connection["version"])
-        body["operation"]["input"]["scopes"] = connection["data"]["scopes"]
+        body["operation"]["input"]["scopes"] = connection["data"]["connection"]["scopes"]
         body["message"] = "通知メールの確認に接続を使います。"
         body["operation"]["input"]["users"] = [requester["id"]]
         response = sender.request.post(ORIGIN + "/api/requests", data=body, headers={"origin": ORIGIN})
@@ -1848,7 +1848,7 @@ class BrowserTests(unittest.TestCase):
         page.context.route("https://ca.api.ovh.com/1.0/auth/credential", issue)
         self.application(page, principal, "ovh:consumer_key", "browser-application", "browser-secret",
                          [("アカウントのAPI接続先", "CA", True)])
-        page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?method=ovh:consumer_key")
+        page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&method=ovh:consumer_key")
         page.get_by_role("textbox", name="名前", exact=True).fill("OVH browser account")
         page.get_by_label("OVHcloudのAPI権限", exact=True).fill("GET /vps\nPOST /vps/*")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -1856,20 +1856,20 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(issued[0]["accessRules"], [{"method": "GET", "path": "/vps"}, {"method": "POST", "path": "/vps/*"}])
         page.goto(issued[0]["redirection"])
         saved = self.saved_connection(page, "OVH browser account")
-        self.assertEqual(saved["data"]["scopes"], ["GET /vps", "POST /vps/*"])
+        self.assertEqual(saved["data"]["connection"]["scopes"], ["GET /vps", "POST /vps/*"])
         page.screenshot(path=str(ARTIFACTS / "ovh-browser-registration-ja.png"), full_page=True)
 
     def test_GitHubの確認コード用アプリをクライアントIDだけで登録しCLIでの接続へ引き継ぐ(self):
         page, principal = self.passkey_account("Device application owner")
         root = f"{ORIGIN}/p/{principal['id']}"
-        page.goto(root + "/apps/new?method=github:device")
+        page.goto(root + "/items/new?as=application&method=github:device")
         page.get_by_role("textbox", name="名前", exact=True).fill("GitHub device application")
         page.get_by_label("クライアントID", exact=True).fill("browser-device-client")
         print("Rendered device application: " + page.locator("main").inner_text(), flush=True)
         page.screenshot(path=str(ARTIFACTS / "github-device-application-ja.png"), full_page=True)
         page.get_by_role("button", name="作成", exact=True).click()
         expect(page.get_by_role("heading", name="GitHub device application", exact=True)).to_be_visible()
-        page.goto(root + "/services/new?method=github:device")
+        page.goto(root + "/items/new?as=connection&method=github:device")
         expect(page.get_by_role("combobox", name="接続方法", exact=True)).to_have_text("確認コードで接続")
         expect(page.get_by_role("combobox", name="接続用アプリ", exact=True)).to_have_text("GitHub device application")
         page.get_by_role("button", name="接続する", exact=True).click()
@@ -1893,7 +1893,7 @@ class BrowserTests(unittest.TestCase):
                 "subjectId": requester["id"], "relation": relation, "objectId": method["id"],
             }, headers={"origin": ORIGIN})
             self.assertTrue(shared.ok, shared.text())
-        owner.goto(f"{ORIGIN}/p/{principal['id']}/apps/new?method=" + method["id"])
+        owner.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=application&method=" + method["id"])
         owner.get_by_role("textbox", name="名前", exact=True).fill("Device application")
         owner.get_by_label("クライアントID", exact=True).fill("browser-device-client")
         owner.get_by_role("button", name="作成", exact=True).click()
@@ -1940,8 +1940,8 @@ class BrowserTests(unittest.TestCase):
                     completed = performed(sender, request["id"])
                     self.assertEqual(completed["state"], "succeeded")
                     saved = owner.request.get(ORIGIN + "/api/resources/" + completed["result"]["id"]).json()
-                    self.assertEqual(saved["data"]["methodId"], method["id"])
-                    self.assertEqual(saved["data"]["appId"], app_id)
+                    self.assertEqual(saved["data"]["connection"]["methodId"], method["id"])
+                    self.assertEqual(saved["data"]["connection"]["appId"], app_id)
 
     def test_CLIが必要な方式を認可前に案内し暗号化した入力からCLIへ引き継ぐ(self):
         page, principal = self.passkey_account("CLI authorization owner")
@@ -1951,7 +1951,7 @@ class BrowserTests(unittest.TestCase):
                           ("認可URL", "https://console.vultr.com/oauth/authorize", False)] if service == "vultr" else []
                 self.application(page, principal, service + ":oauth", service + "-client", service + "-client-secret", fields,
                                  name=service + " application")
-                page.goto(f"{ORIGIN}/p/{principal['id']}/services/new?service={service}&method={service}:oauth")
+                page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service={service}&method={service}:oauth")
                 expect(page.get_by_text("この方式はブラウザでは最後までつなげないので、この接続を開けてよい機械がFoundation CLIでつなぎます。", exact=True)).to_be_visible()
                 expect(page.get_by_text("APIキーやアクセストークンを入力する方式は、ブラウザで保存できます。", exact=True)).to_be_visible()
                 page.screenshot(path=str(ARTIFACTS / (service + "-oauth-input-ja.png")), full_page=True)
@@ -1976,7 +1976,7 @@ class BrowserTests(unittest.TestCase):
         completed = performed(sender, request["id"])
         self.assertEqual(completed["state"], "succeeded")
         saved = owner.request.get(ORIGIN + "/api/resources/" + completed["result"]["id"]).json()
-        self.assertEqual((saved["data"]["methodId"], saved["data"]["fields"]), ("ovh:client_credentials", {"apiRegion": "ca"}))
+        self.assertEqual((saved["data"]["connection"]["methodId"], saved["data"]["connection"]["fields"]), ("ovh:client_credentials", {"apiRegion": "ca"}))
 
     def test_OVH接続の依頼を受け手のブラウザで入力して完了する(self):
         owner, principal = self.passkey_account("OVH request owner")
@@ -1995,7 +1995,7 @@ class BrowserTests(unittest.TestCase):
         completed = performed(sender, request["id"])
         self.assertEqual(completed["state"], "succeeded")
         saved = owner.request.get(ORIGIN + "/api/resources/" + completed["result"]["id"]).json()
-        self.assertEqual(saved["data"]["methodId"], "ovh:api_key")
+        self.assertEqual(saved["data"]["connection"]["methodId"], "ovh:api_key")
         owner.screenshot(path=str(ARTIFACTS / "ovh-request-registration-ja.png"), full_page=True)
 
 

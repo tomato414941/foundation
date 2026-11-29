@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -13,9 +14,9 @@ test('Supabaseのアクセストークンを暗号化して保存し、手元の
   t.after(f.close);
   const token = 'sbp_' + 'a'.repeat(40);
   const connection = await f.saveConnection({ methodId: 'supabase:token', fields: { token } });
-  assert.equal(connection.kind, 'connection');
-  if (connection.kind !== 'connection') return;
-  assert.deepEqual(connection.data.services, [{ id: 'supabase', name: 'Supabase' }]);
+  assert.ok(holdsConnection(connection));
+  if (!holdsConnection(connection)) return;
+  assert.deepEqual(connection.data.connection.services, [{ id: 'supabase', name: 'Supabase' }]);
   const stored = await f.client.read(connection.id);
   assert.equal(JSON.stringify({ connection, content: stored.content }).includes(token), false);
   assert.deepEqual(await delivered(f, connection.id, ['SUPABASE_ACCESS_TOKEN']), { SUPABASE_ACCESS_TOKEN: token });
@@ -36,7 +37,7 @@ test('Supabaseのデータベースのパスワードを、プロジェクトID�
   t.after(f.close);
   const connection = await f.saveConnection({ methodId: 'supabase:database-password',
     fields: { projectId: 'exampleref', password: 'private-db-password' } });
-  assert.equal(connection.kind, 'connection');
+  assert.ok(holdsConnection(connection));
   assert.equal(JSON.stringify(connection).includes('private-db-password'), false);
   const expected = { SUPABASE_PROJECT_ID: 'exampleref', SUPABASE_DB_PASSWORD: 'private-db-password' };
   assert.deepEqual(await delivered(f, connection.id, Object.keys(expected)), expected);

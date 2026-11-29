@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -14,9 +15,9 @@ test('Railwayのトークンだけを暗号化して登録し、CLI用のトー�
     t.after(f.close);
     const token = 'private-railway-test-token';
     const connection = await f.saveConnection({ methodId: method.id, fields: { [method.field]: token } });
-    assert.equal(connection.kind, 'connection');
-    if (connection.kind !== 'connection') return;
-    assert.deepEqual(connection.data.services, [{ id: 'railway', name: 'Railway' }]);
+    assert.ok(holdsConnection(connection));
+    if (!holdsConnection(connection)) return;
+    assert.deepEqual(connection.data.connection.services, [{ id: 'railway', name: 'Railway' }]);
     const stored = await f.client.read(connection.id);
     assert.equal(JSON.stringify({ connection, content: stored.content }).includes(token), false);
     const used = await f.inputs([method.output, 'RAILWAY_API_URL'].map(name => ({ name, source: { id: connection.id, output: name } })));

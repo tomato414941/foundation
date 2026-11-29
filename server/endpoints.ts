@@ -53,7 +53,7 @@ const summaries: Record<string, string> = {
   'POST /api/account/merge/:id': 'Merge the proven account into this one',
 
   'GET /api/principals/:id/resources':
-    'List the resources a principal holds, which are its items, connections, applications and objects; narrow with kind and with query, a part of the name',
+    'List the resources a principal holds, which are its items and objects; narrow with kind, with query, a part of the name, and with holding=connection for the items that hold connections',
   'POST /api/principals/:id/resources': 'Create a resource for a principal',
   'GET /api/resources/shared': 'List the resources others hold and let you read',
   'GET /api/resources/:id': 'Show one resource, without its hidden values',
@@ -62,8 +62,8 @@ const summaries: Record<string, string> = {
   'POST /api/resources/:id/transfer': 'Transfer a resource to another principal',
   'GET /api/resources/:id/transfer-recipients': 'Whom a resource must be sealed for to transfer it to another principal (to)',
   'GET /api/resources/:id/recipients': 'Whom a sealed resource is sealed for',
-  'GET /api/resources/:id/custody': 'The sealed content of an item or a connection',
-  'PUT /api/resources/:id/custody': 'Save the sealed content of an item or a connection',
+  'GET /api/resources/:id/custody': 'The sealed values of an item',
+  'PUT /api/resources/:id/custody': 'Save the sealed values of an item',
   'POST /api/principals/:id/objects': 'Save a file as an object',
   'GET /api/resources/:id/content': "Download an object's content",
   'PUT /api/resources/:id/content': "Replace an object's content",
@@ -71,7 +71,7 @@ const summaries: Record<string, string> = {
 
   'GET /api/catalog': 'List the services Foundation connects',
   'GET /api/connection-methods': 'List the ways services are connected, with the outputs each gives',
-  'GET /api/connections/:id/method': 'Show the way a connection was made',
+  'GET /api/connections/:id/method': 'Show the way the connection an item holds was made',
   'GET /api/connections/:id/shares/:principalId/recipients': 'Whom a connection must be sealed for to share it with a principal',
   'PUT /api/connections/:id/shares/:principalId': 'Share a connection with a principal, sealed for them',
   'PUT /api/connections/:id/token': "Save a connection's renewed token",

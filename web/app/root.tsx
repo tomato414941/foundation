@@ -9,7 +9,6 @@ import {
   House,
   Inbox,
   KeyRound,
-  Link2,
   LogOut,
   Menu,
   Settings,
@@ -115,7 +114,6 @@ export default function App() {
   const navigationGroups = [
     [
       ['home', prefix, House],
-      ['services', prefix + '/services', Link2],
       ['items', prefix + '/items', KeyRound],
       ['storage', prefix + '/storage', Folder],
       ['principals', prefix + '/principals', Users],

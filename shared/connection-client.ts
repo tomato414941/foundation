@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { CustodyClient } from './client.js';
-import { CatalogMethod, DEVICE_CODE_GRANT, Id, JsonObject, Name, Resource, listOf } from './contracts.js';
+import { CatalogMethod, DEVICE_CODE_GRANT, Id, JsonObject, Name, Resource, holdsConnection, listOf } from './contracts.js';
 import type { MethodDescription } from './contracts.js';
 import { canonical, hash } from './digest.js';
 import { OAuthRelay, ProtectedWrite, relayContext } from './protocol.js';
@@ -73,12 +73,12 @@ export class ConnectionClient {
     const scopes = selectScopes(method.config.scopes, input.scopes);
     if (input.connectionId) {
       const existing = await this.custody.api.json('/api/resources/' + Id.parse(input.connectionId), {}, Resource);
-      if (existing.kind !== 'connection' || existing.ownerId !== input.ownerId)
+      if (!holdsConnection(existing) || existing.ownerId !== input.ownerId)
         throw new Error('Choose a connection belonging to this owner.');
     }
     const previous = input.connectionId ? await this.custody.latest(input.connectionId) : undefined;
     const appId = connectionMethod(method).requiresApp ? Id.parse(input.appId) : null;
-    const savedApp = appId ? AppMaterial.parse(JSON.parse(decode(await this.custody.reveal(appId)))) : null;
+    const savedApp = appId ? await this.custody.application((await this.custody.read(appId)).content) : null;
     const app = registrationApplication({ methodId: input.methodId, method, appId: appId ?? undefined, app: savedApp });
     const id = crypto.randomUUID(), flow: ConnectionFlow = {
       id, ownerId: input.ownerId, registration: { methodId: input.methodId, appId, app,
@@ -147,7 +147,7 @@ export class ConnectionClient {
   }
   private async currentApplication(flow: ConnectionFlow) {
     if (!flow.registration.appId) return;
-    const current = AppMaterial.parse(JSON.parse(decode(await this.custody.reveal(flow.registration.appId))));
+    const current = await this.custody.application((await this.custody.read(flow.registration.appId)).content);
     const previous = flow.registration.app!;
     if (current.methodId !== previous.methodId || current.generation !== previous.generation ||
       current.clientId !== previous.clientId || canonical(current.fields) !== canonical(previous.fields))
@@ -333,8 +333,8 @@ export class ConnectionClient {
       return this.custody.api.json('/api/resources/' + flow.itemId, {}, Resource);
     };
     if (flow.proof) await commit(await this.write(flow, state));
-    else await this.custody.save({ id: flow.itemId, ownerId: flow.ownerId, kind: 'connection' }, await this.name(flow, state.method),
-      sealedConnection(state), { previous, metadata: await connectionMetadata(state), labels: connectionLabels(state), commit });
+    else await this.custody.saveConnection({ id: flow.itemId, ownerId: flow.ownerId }, await this.name(flow, state.method),
+      sealedConnection(state), await connectionMetadata(state), { previous, labels: connectionLabels(state), commit });
     flow.step = 'connected'; flow.connectionId = flow.itemId; await this.store.put(flow);
     // The users approved with it were let in as it was saved: this device seals it for them now.
     const users = (await this.operation(flow)).input.users;

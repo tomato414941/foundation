@@ -53,7 +53,7 @@ CREATE TABLE resources (
   owner_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
   -- When it came to its owner, kept by stamp_owned_at.
   owned_at timestamptz NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('item','connection','service','method','app','object')),
+  kind text NOT NULL CHECK (kind IN ('item','service','method','object')),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
   data jsonb NOT NULL,
   private_data text,
@@ -87,7 +87,7 @@ CREATE TABLE relations (
 CREATE UNIQUE INDEX relations_on_principal ON relations(principal_id, relation, subject_id) WHERE principal_id IS NOT NULL;
 CREATE UNIQUE INDEX relations_on_resource ON relations(resource_id, relation, subject_id) WHERE resource_id IS NOT NULL;
 CREATE INDEX relations_subject ON relations(subject_id, relation);
-CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name) WHERE kind <> 'connection';
+CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name) WHERE NOT data ? 'connection';
 CREATE TABLE object_blobs (
   id uuid PRIMARY KEY,
   resource_id uuid REFERENCES resources(id) ON DELETE SET NULL,

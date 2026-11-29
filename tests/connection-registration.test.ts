@@ -1,14 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { CatalogMethod, Resource, listOf } from '../shared/contracts.js';
-import { AppMaterial } from '../shared/connections.js';
+import { CatalogMethod, Resource, listOf, ItemData } from '../shared/contracts.js';
 import { activeConnectionField } from '../shared/connection-fields.js';
 import { CustodyClient } from '../shared/client.js';
 import { OperationClient } from '../shared/operation-client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
-import { decode, encode, thumbprint } from '../shared/encryption.js';
+import { encode, thumbprint } from '../shared/encryption.js';
 import { OperationView } from '../shared/operations.js';
 import { canonical } from '../shared/digest.js';
 import { DomainError } from '../server/errors.js';
@@ -54,14 +53,14 @@ test('サービスへアクセスできない端末でも入力式の認証情�
     assert.equal(material.methodId, method.id);
     if (method.kind === 'aws') assert.equal(material.aws!.authentication.kind, 'access_key');
     else if (method.kind === 'oauth') {
-      const application = AppMaterial.parse(JSON.parse(decode(await custody.reveal(material.appId!))));
+      const application = await custody.application((await custody.read(material.appId!)).content);
       assert.equal(application.clientId, 'application-id'); assert.equal(application.clientSecret, 'private-application-secret');
     } else for (const field of definitions.filter(field => activeConnectionField(field, fields)))
       assert.equal(material.fields![field.name], fields[field.name]);
     const completed = await custody.api.json('/api/operations/' + saved.operationId, {}, OperationView);
     assert.equal(completed.state, 'succeeded');
     const encrypted = await custody.read(saved.resource.id);
-    assert.ok(encrypted.content.sealed.ciphertext.length > 0);
+    assert.ok(encrypted.content.values[0]!.sealed.ciphertext.length > 0);
   });
 });
 
@@ -210,9 +209,9 @@ test('間違ったアプリ認証は利用時に失敗し、修正して保存�
   const saved = await f.saveConnection({ methodId: 'ovh:client_credentials', appId: app.id });
   const rejected = await f.http(saved.id, 'OVH_ACCESS_TOKEN', 'https://ca.api.ovh.com/1.0/vps');
   assert.equal(rejected?.error?.code, 'authorization_failed');
-  const previous = await f.client.read(app.id), material = AppMaterial.parse(JSON.parse(decode(await f.client.reveal(app.id))));
-  await f.client.save({ id: app.id, ownerId: app.ownerId, kind: 'app' }, app.name,
-    encode(canonical({ ...material, clientSecret: 'correct-secret' })), { previous, metadata: previous.content.metadata });
+  const previous = await f.client.read(app.id), material = await f.client.application(previous.content);
+  await f.client.saveApplication({ id: app.id, ownerId: app.ownerId }, app.name,
+    encode(canonical({ ...material, clientSecret: 'correct-secret' })), ItemData.parse(previous.content.metadata).application!, { previous });
   await f.saveConnection({ methodId: 'ovh:client_credentials', appId: app.id, connectionId: saved.id });
   assert.equal((await f.http(saved.id, 'OVH_ACCESS_TOKEN', 'https://ca.api.ovh.com/1.0/vps'))?.ok, true);
 });
@@ -234,7 +233,7 @@ test('保存済みのキーを標準のOVH方式へ保存し直し、同じ接�
   const material = await f.client.connection(saved.id);
   assert.equal(material.method.kind, 'ovh'); assert.equal(material.fields!.applicationSecret, 'saved-secret');
   const current = await f.client.read(saved.id);
-  assert.deepEqual(current.content.sealed.recipients.map(recipient => recipient.header.kid).sort(),
+  assert.deepEqual(current.content.values[0]!.sealed.recipients.map(recipient => recipient.header.kid).sort(),
     (await Promise.all([f.owner, f.delegate].map(person => thumbprint(person.keys.publicKey)))).sort());
   await f.context.resources.delete(f.owner.actor, await f.context.resources.get(custom.id));
 });

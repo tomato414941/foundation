@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { holdsConnection } from '../shared/contracts.js';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
 
@@ -19,10 +20,10 @@ test('Googleのサービスアカウントの鍵を接続として保存し、�
   const f = await flowFixture();
   t.after(f.close);
   const resource = await f.saveConnection({ methodId: 'google:service_account', fields: { credentials: key } });
-  assert.equal(resource.kind, 'connection');
-  if (resource.kind !== 'connection') return;
-  assert.equal(resource.data.account, 'robot@example-project.iam.gserviceaccount.com');
-  assert.deepEqual(resource.data.services, [{ id: 'google', name: 'Google' }]);
+  assert.ok(holdsConnection(resource));
+  if (!holdsConnection(resource)) return;
+  assert.equal(resource.data.connection.account, 'robot@example-project.iam.gserviceaccount.com');
+  assert.deepEqual(resource.data.connection.services, [{ id: 'google', name: 'Google' }]);
   assert.equal(JSON.stringify(resource).includes('test-private-key'), false);
 });
 

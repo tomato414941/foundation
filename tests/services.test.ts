@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { publicAddress, publicUrl } from '../server/transport.js';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { Resource } from '../shared/contracts.js';
+import { Resource, connectionOf } from '../shared/contracts.js';
 import { OperationView, RequestView } from '../shared/operations.js';
 
 test('公開HTTPSの送信先を受け入れ、プライベートアドレスへの送信を拒否する', () => {
@@ -146,7 +146,7 @@ test('使っている接続方式の名前や説明や決まりを変えると�
   if (definition.kind !== 'token') throw new Error('Expected a token method.');
   const relabeled = await f.client.api.json('/api/resources/' + method.id, { method: 'PATCH', body: { version: method.version,
     name: 'Renamed CloudRift', definition: { ...definition, config: { ...definition.config, hint: 'Explained again.' } } } }, Resource);
-  assert.equal((await f.client.api.json('/api/resources/' + connection.id, {}, Resource)).data.methodName, 'Renamed CloudRift');
+  assert.equal(connectionOf(await f.client.api.json('/api/resources/' + connection.id, {}, Resource))?.methodName, 'Renamed CloudRift');
 
   const used = await f.inputs([{ name: 'CLOUDRIFT_API_KEY', source: { id: connection.id, output: 'CLOUDRIFT_API_KEY' } }]);
   assert.equal(used.environment.CLOUDRIFT_API_KEY, 'own-method-token');

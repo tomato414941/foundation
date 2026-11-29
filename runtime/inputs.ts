@@ -1,6 +1,6 @@
 import type { CustodyClient } from '../shared/client.js';
 import type { InjectionInput, SourceReference } from '../shared/contracts.js';
-import { validInputName } from '../shared/contracts.js';
+import { ItemData, validInputName } from '../shared/contracts.js';
 import { atPointer, textValue } from '../shared/values.js';
 import { encode } from '../shared/encryption.js';
 import type { Connections } from './connections.js';
@@ -41,8 +41,9 @@ export async function openInputs(custody: CustodyClient, connections: Connection
   const sources = await custody.sourceContents(inputs.map(input => input.source.id));
   const outputs = new Map<string, Promise<ConnectionOutputs>>();
   return processInputs(inputs, async source => {
-    const found = sources.get(source.id)!;
-    if (found.kind === 'item') {
+    const found = sources.get(source.id)!, kept = ItemData.parse(found.content.metadata);
+    if (kept.application) throw new Error('Choose an item or a connection. An application is used through its connections.');
+    if (!kept.connection) {
       const value = await custody.itemValue(found.content, source.output);
       return { value: value.bytes, shown: !value.hidden };
     }
