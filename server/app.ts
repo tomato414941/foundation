@@ -12,7 +12,7 @@ import { z } from 'zod';
 import type { Context } from './context.js';
 import type { Actor } from './authorization.js';
 import type { SigninResult } from './authentication.js';
-import { fail, failure } from './errors.js';
+import { DomainError, fail, failure } from './errors.js';
 import { token } from './vault.js';
 import { verifiedRelease } from './release.js';
 import * as C from '../shared/contracts.js';
@@ -71,6 +71,9 @@ export async function buildApp(context: Context) {
     timeWindow: '1 minute',
     skipOnError: false,
     allowList: (request) => !request.url.startsWith('/api/') || request.url.startsWith('/api/docs/static/'),
+    // A request over a limit is refused as other refusals are, with a code its caller can wait on.
+    errorResponseBuilder: (_request, limit) =>
+      new DomainError(429, 'wait_before_retry', 'Too many requests. Try again in ' + limit.after + '.'),
   });
   await app.register(swagger, {
     openapi: {

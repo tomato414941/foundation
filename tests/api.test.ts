@@ -330,3 +330,19 @@ test('URLで示した持ち主の下に、その持ち主のプリンシパル�
   assert.equal(refused.statusCode, 403, refused.body);
 });
 
+
+test('回数の上限を超えた要求を、待つ時間を添えて断る', async (t) => {
+  const f = await fixture(),
+    app = await buildApp(await createContext(f.config, { db: f.db, mailer: f.mailer }));
+  t.after(async () => {
+    await app.close();
+    await f.close();
+  });
+  const device = await newEncryptionKey();
+  const begin = () => app.inject({ method: 'POST', url: '/api/auth/devices', payload: { name: 'Laptop', publicKey: device.publicKey } });
+  for (let sent = 0; sent < 20; sent++) assert.equal((await begin()).statusCode, 201);
+  const refused = await begin();
+  assert.equal(refused.statusCode, 429, refused.body);
+  assert.equal(refused.json().error.code, 'wait_before_retry');
+  assert.ok(Number(refused.headers['retry-after']) > 0);
+});
