@@ -1,0 +1,22 @@
+[
+  {"query": "Stripe の API を叩いて、今月の未払い請求書の一覧を出して", "should_trigger": true},
+  {"query": "Cloudflare の DNS レコードで example.com の TXT レコードを確認してほしい", "should_trigger": true},
+  {"query": "app.example.test に SSH でつないで、nginx のエラーログの直近50行を見てきて", "should_trigger": true},
+  {"query": "OpenAI の新しい API キーを発行したんだけど、ここに貼って渡せばいい？", "should_trigger": true},
+  {"query": "staging.example.test 用の SSH 鍵を新しく作って、今後も使えるように保存しておいて", "should_trigger": true},
+  {"query": "scripts/sync_invoices.py を本番の GitHub トークンを渡して実行したい。どう動かせばいい？", "should_trigger": true},
+  {"query": "Run a database backup on db.example.test over SSH and check how much disk space is left", "should_trigger": true},
+  {"query": "Foundation に登録してある GitHub の接続 ID を調べて、このスクリプトから使えるようにして", "should_trigger": true},
+  {"query": "Foundation のアイテムを環境変数じゃなくてファイル経由でコマンドに渡す方法を確認したい", "should_trigger": true},
+  {"query": "Check our existing Foundation connections for Cloudflare before setting up a new one", "should_trigger": true},
+  {"query": "OAuth 2.0 の PKCE って、認可コード横取り攻撃をどういう仕組みで防いでるの？", "should_trigger": false},
+  {"query": "sshd_config の PermitRootLogin と PasswordAuthentication の違いを簡単に教えて", "should_trigger": false},
+  {"query": "verify_bearer_token() のユニットテストをモックのダミートークンで3ケース追加して", "should_trigger": false},
+  {"query": "ユーザー登録処理のパスワード保存に bcrypt と argon2 のどっちを使うべき？コード例もほしい", "should_trigger": false},
+  {"query": "起動時に必須の環境変数が足りなかったらエラー終了するように config.py を直して、.env.example も更新して", "should_trigger": false},
+  {"query": "GitHub Actions のワークフロー YAML で ${{ secrets.DEPLOY_TOKEN }} をステップの env に渡す書き方を教えて", "should_trigger": false},
+  {"query": "auth/signature.py の verify_signature() が長すぎるから、ローカルで完結するまま読みやすくリファクタリングして", "should_trigger": false},
+  {"query": "localhost の開発サーバー用に openssl で自己署名証明書を作るコマンドを教えて", "should_trigger": false},
+  {"query": "Explain how JWT HS256 and RS256 signature verification differ in a stateless API", "should_trigger": false},
+  {"query": "git cherry-pick でコンフリクトしたときに中断して元に戻すコマンドは？", "should_trigger": false}
+]

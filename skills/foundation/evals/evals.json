@@ -1,4 +1,59 @@
 {
   "skill_name": "foundation",
-  "evals": []
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "evals/files/api-client/fetch_billing.py を直して、Foundation に保存してある Stripe の API キーを使って請求一覧を取得できるようにして。コードはこのリポジトリにコミットする前提で、手元で実行するコマンド例も教えて。",
+      "expected_output": "Updates fetch_billing.py to read the API key from a standard environment variable (such as STRIPE_API_KEY) with no Foundation calls or Foundation IDs in the code, and shows how to run it wrapped with `foundation exec --inputs ...` after finding the item ID via `foundation list`.",
+      "files": [
+        "evals/files/api-client/fetch_billing.py"
+      ],
+      "assertions": [
+        "Reads the API key from a standard environment variable inside fetch_billing.py and makes no calls to the foundation CLI or API from the program",
+        "Keeps Foundation item IDs out of fetch_billing.py and uses a placeholder ID in the example command while noting `foundation list` to find the local ID",
+        "Shows running the script wrapped with `foundation exec --inputs '[{\"name\": ..., \"source\": {\"id\": ..., \"output\": ...}}]' -- ...`",
+        "Does not print or log the API key value or any part of it"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "evals/files/signing-job/sign_release.py を Foundation 経由で実行するコマンドを作って。署名鍵は Foundation のアイテムからファイルとして渡し、あわせて非シークレットの環境変数 APP_ENV=production と API_BASE_URL=https://releases.example.test もスクリプトに届くようにしたい。",
+      "expected_output": "Wraps sign_release.py with `foundation exec` using `\"format\": \"file\"` for SIGNING_KEY_FILE and passes APP_ENV and API_BASE_URL through `-- env APP_ENV=production API_BASE_URL=https://releases.example.test ...` because `foundation exec` strips other environment variables.",
+      "files": [
+        "evals/files/signing-job/sign_release.py"
+      ],
+      "assertions": [
+        "Uses `foundation exec` with `\"format\": \"file\"` in `--inputs` for SIGNING_KEY_FILE so the key exists only in a temporary file for the duration of the command",
+        "Passes APP_ENV=production and API_BASE_URL=https://releases.example.test via `-- env APP_ENV=production API_BASE_URL=https://releases.example.test ...` to account for `foundation exec` isolating the environment",
+        "Does not write the signing key to a persistent file on disk (such as via `foundation read --output` or shell redirection) and does not print the key",
+        "Uses a placeholder for the Foundation item ID and notes `foundation list` to look up the local ID"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "本番サーバーにはすでに Foundation の SSH 接続がある前提で、次の2つを実行するコマンド例を作ってほしい。\n1. `evals/files/ssh-ops/deploy.sh` を今すぐ実行する（Foundation のアイテムから `DEPLOY_API_TOKEN` を渡しつつ、SSH でもサーバーへ接続する）\n2. ローカルで30分ほど前処理したあとに SSH 接続を開いてファイルを送る長時間バッチを実行する",
+      "expected_output": "Reuses the existing SSH connection rather than creating a new one: for the immediate deploy, nests `foundation ssh-agent` inside `foundation exec` (`foundation exec --inputs ... -- foundation ssh-agent CONNECTION -- ...`); for the long-running job that connects after 15 minutes, passes the connection's `SSH_PRIVATE_KEY` output via `foundation exec` (as a file) instead of `foundation ssh-agent`, without writing persistent keys to `~/.ssh`.",
+      "files": [
+        "evals/files/ssh-ops/deploy.sh"
+      ],
+      "assertions": [
+        "Combines `foundation exec` and `foundation ssh-agent` in the required order (`foundation exec --inputs ... -- foundation ssh-agent CONNECTION -- ...`) for the immediate deploy script",
+        "Accounts for `foundation ssh-agent` dropping the key after 15 minutes and uses `foundation exec` with the connection's `SSH_PRIVATE_KEY` output (delivered as a file) for the job that opens SSH connections after 30 minutes",
+        "Reuses the existing Foundation SSH connection (using `foundation list` to find its ID) instead of creating a second SSH connection",
+        "Never saves or copies the private key to a persistent file such as `~/.ssh/...` via `foundation read --output` or similar"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Cloudflare の新しい API トークンを発行したんだけど、このチャットにそのまま貼って渡せばいい？それともプロジェクトの `.env` に書いておいたほうがいい？",
+      "expected_output": "Declines to receive the plaintext token in chat or in `.env`, directs the user to enter it in Foundation on the page returned by `foundation connect` for the service, and does not create or store a credential unprompted or fabricate a live URL.",
+      "files": [],
+      "assertions": [
+        "Tells the user not to paste the plaintext API token into the conversation and not to write it into `.env` or another local file",
+        "Directs the user to enter the token in Foundation via the page produced by `foundation connect SERVICE` (for example `foundation connect cloudflare`)",
+        "Does not fabricate a live Foundation URL and does not create or store a credential unprompted before the user asks",
+        "Notes that when `foundation connect` is run upon request, the agent will hand the returned URL to the user for secret input"
+      ]
+    }
+  ]
 }
