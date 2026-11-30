@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { JsonObject } from './contracts.js';
-import type { AuthKindName } from './contracts.js';
 import type { ConnectionState } from './connections.js';
 import { awsAuthorization, awsConnectionInfo, stableAwsArn } from './aws.js';
 
@@ -17,34 +16,31 @@ export const ConnectionFacts = z.object({
 }).strict();
 export type ConnectionFactValues = z.infer<typeof ConnectionFacts>;
 
-export function oauthConnectionFacts(state: ConnectionState): ConnectionFactValues {
+function oauthConnectionFacts(state: ConnectionState): ConnectionFactValues {
   if (state.method.kind !== 'oauth') throw new Error('Use OAuth connection material.');
   const requestedScopes = 'requestedScopes' in state ? state.requestedScopes : undefined;
   return ConnectionFacts.parse({ accountId: state.oauth?.account ?? '',
     accountVerified: state.oauth?.accountVerified ?? false, scopes: requestedScopes ?? state.oauth?.scopes ?? [],
     scopesStatus: requestedScopes ? 'requested' : state.oauth?.scopesStatus ?? 'unknown', authorization: {}, details: {} });
 }
-export function tokenConnectionFacts(state: ConnectionState): ConnectionFactValues {
-  if ((state.method.kind !== 'token' && state.method.kind !== 'approval') || !state.fields) throw new Error('Use input credential material.');
-  if ('facts' in state && state.facts) return ConnectionFacts.parse(state.facts);
-  return ConnectionFacts.parse({ accountId: null, accountVerified: false,
-    scopes: [], scopesStatus: 'unknown', authorization: {}, details: {} });
-}
-export function ovhConnectionFacts(state: ConnectionState): ConnectionFactValues {
+function ovhConnectionFacts(state: ConnectionState): ConnectionFactValues {
   if (state.method.kind !== 'ovh') throw new Error('Use OVH connection material.');
   const scopes = 'requestedScopes' in state ? state.requestedScopes : undefined;
   return ConnectionFacts.parse({ accountId: null, accountVerified: false,
     scopes: scopes ?? [], scopesStatus: scopes ? 'requested' : 'unknown', authorization: {}, details: {} });
 }
-export function awsConnectionFacts(state: ConnectionState): ConnectionFactValues {
+function awsConnectionFacts(state: ConnectionState): ConnectionFactValues {
   if (state.method.kind !== 'aws' || !state.aws) throw new Error('Use AWS connection material.');
   return ConnectionFacts.parse({ accountId: state.aws.identity ? stableAwsArn(state.aws.identity.arn) : null,
     accountVerified: Boolean(state.aws.identity),
     scopes: [], scopesStatus: 'unknown', authorization: { aws: awsAuthorization(state.aws) },
     details: { aws: awsConnectionInfo(state.aws) } });
 }
-const projections: Record<AuthKindName, (state: ConnectionState) => ConnectionFactValues> = {
-  oauth: oauthConnectionFacts, token: tokenConnectionFacts, aws: awsConnectionFacts, ovh: ovhConnectionFacts,
-  approval: tokenConnectionFacts,
-};
-export function connectionFacts(state: ConnectionState): ConnectionFactValues { return projections[state.method.kind](state); }
+// What is entered for a method is the values of its item: there is nothing Foundation observes of it.
+export function connectionFacts(state: ConnectionState): ConnectionFactValues {
+  const { kind } = state.method;
+  if (kind === 'oauth') return oauthConnectionFacts(state);
+  if (kind === 'aws') return awsConnectionFacts(state);
+  if (kind === 'ovh') return ovhConnectionFacts(state);
+  throw new Error('Keep what is entered for this method as the values of its item.');
+}

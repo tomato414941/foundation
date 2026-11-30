@@ -51,9 +51,6 @@ export class Connections {
   private provider(method: MethodDescription): ConnectionProvider {
     return this.providers(method);
   }
-  private metadata(material: ConnectionState) {
-    return connectionMetadata(material, this.provider(material.method).facts(material));
-  }
   private source(id: string, part: 'application' | 'connection', sources: Sources) {
     const source = sources.get(id), kept = source && ItemData.safeParse(source.content.metadata).data;
     if (!source || !(part === 'connection' ? kept?.connection ?? kept?.method : kept?.application))
@@ -107,7 +104,7 @@ export class Connections {
   }
 
   private async saveSealed(id: string, revision: number, material: ConnectionState, save: (content: SealedItemValue) => Promise<unknown>) {
-    const metadata = await this.metadata(material);
+    const metadata = await connectionMetadata(material);
     for (let attempt = 1; ; attempt++) {
       const content = await this.custody.sealConnection(id, sealedConnection(material), revision + 1, metadata);
       try {

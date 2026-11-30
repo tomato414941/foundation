@@ -9,7 +9,7 @@ import { OperationClient } from '../shared/operation-client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
 import { decode, encode } from '../shared/encryption.js';
-import { ConnectionMaterial, connectionLabels, connectionMetadata, sealedConnection } from '../shared/connections.js';
+import { ConnectionMaterial } from '../shared/connections.js';
 import { DomainError } from '../server/errors.js';
 import type { JsonApi } from '../shared/client.js';
 import { CustodyClient } from '../shared/client.js';
@@ -118,9 +118,7 @@ test('依頼された接続の設定を保ったまま足りない設定を補�
   const altered = ConnectionMaterial.parse({ format: 3, methodId: 'zendesk:token', method: await f.method('zendesk:token'),
     generation: crypto.randomUUID(), appId: null, appGeneration: null,
     fields: { subdomain: 'other', email: 'owner@example.com', token: 'private-token' } });
-  await assert.rejects(f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, 'Support account',
-    sealedConnection(altered), await connectionMetadata(altered), {
-    labels: connectionLabels(altered),
+  await assert.rejects(f.client.saveFields({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, 'Support account', altered, {
     commit: async write => {
       const committed = await f.operations.commit(configured, write as unknown as JsonValue);
       return f.client.api.json('/api/resources/' + (committed.result as { id: string }).id, {}, Resource);

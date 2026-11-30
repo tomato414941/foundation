@@ -259,6 +259,33 @@ test('移行のあと、サービスに届くアイテムは同じ名前を持�
   await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', application), { code: '23505' });
 });
 
+test('入力した値を1つの文書として持つアイテムや、それを運ぶ確認待ちの依頼が残る間は移行を止め、なくなると進める', async t => {
+  const f = await fixture(); t.after(f.close);
+  const owner = await f.person('Owner'), receiver = await f.person('Receiver');
+  const applied = async () => !!await f.db.one("SELECT 1 FROM schema_migrations WHERE name='023-entered-values'");
+  const document = { values: [{ name: 'connection', hidden: true, bytes: 0 }], connection: { state: 'ready', methodId: 'openai:api_key',
+    methodKind: 'token', generation: randomUUID(), appId: null, accountId: null, accountVerified: false, scopes: [], scopesStatus: 'unknown',
+    outputs: ['OPENAI_API_KEY'] } };
+  await f.db.pool.query("DELETE FROM schema_migrations WHERE name='023-entered-values'");
+  const kept = await f.resources.insert(owner.actor.id, 'item', 'OpenAI', document);
+  await assert.rejects(f.db.migrate(f.config), /1 items still keep/);
+  assert.equal(await applied(), false);
+  // A device of its holder keeps it as values. A transfer waiting for its answer still carries the document.
+  await f.db.pool.query('UPDATE resources SET data=$2 WHERE id=$1', [kept.id,
+    { values: [{ name: 'token', hidden: true, bytes: 0 }], method: 'openai:api_key' }]);
+  const id = randomUUID(), operation = { name: 'resource.transfer', inputs: [], input: { id: kept.id, to: receiver.actor.id, version: 1,
+    content: { revision: 2, updatedAt: new Date().toISOString(), metadata: document, values: [] } } };
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at)
+    VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`, [id, owner.actor.id, receiver.actor.id,
+    await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id),
+    { kind: 'transfer', itemId: kept.id, to: receiver.actor.id }]);
+  await assert.rejects(f.db.migrate(f.config), new RegExp('request ' + id));
+  assert.equal(await applied(), false);
+  await f.db.pool.query("UPDATE requests SET state='withdrawn' WHERE id=$1", [id]);
+  await f.db.migrate(f.config);
+  assert.equal(await applied(), true);
+});
+
 test('移行で過去のファイル保存の結果を保ち、確認待ちのファイルも承認して保存できる', async t => {
   const f = await fixture(); t.after(f.close);
   const storage = new MemoryObjects();

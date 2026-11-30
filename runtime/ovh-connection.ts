@@ -1,5 +1,4 @@
 import type { AppState, ConnectionState } from '../shared/connections.js';
-import { ovhConnectionFacts } from '../shared/connection-facts.js';
 import { connectionValues } from '../shared/connection-fields.js';
 import { textValue, atPointer } from '../shared/values.js';
 import { fail } from '../server/errors.js';
@@ -11,7 +10,6 @@ function specification(value: ConnectionState) {
   return value.method.config;
 }
 export class OvhConnection implements ConnectionProvider {
-  facts = ovhConnectionFacts;
 
   private values(input: ConnectionState, app: AppState | null) {
     const spec = specification(input), browser = spec.authorization === 'consumer_key';

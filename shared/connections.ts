@@ -7,8 +7,7 @@ import { connectionMethod, requiresApp } from './connection-methods.js';
 import { decode, encode } from './encryption.js';
 import { fail } from './errors.js';
 import { AwsConnectionMaterial } from './aws.js';
-import { ConnectionFacts, connectionFacts } from './connection-facts.js';
-import type { ConnectionFactValues } from './connection-facts.js';
+import { connectionFacts } from './connection-facts.js';
 import { documentAccount, publicConnectionFields, visibleConnectionFields } from './connection-fields.js';
 export { requiresApp } from './connection-methods.js';
 
@@ -38,7 +37,7 @@ export const ConnectionMaterial = z.union([
     implicitApp: AppMaterial.optional(),
     fields: Fields.optional(), aws: unusedMaterial }).strict(),
   z.object({ ...materialMetadata, method: TokenMethod, fields: Fields,
-    facts: ConnectionFacts.optional(), oauth: unusedMaterial, aws: unusedMaterial }).strict(),
+    oauth: unusedMaterial, aws: unusedMaterial }).strict(),
   z.object({ ...materialMetadata, method: ApprovalMethod, fields: Fields,
     oauth: unusedMaterial, aws: unusedMaterial }).strict(),
   z.object({ ...materialMetadata, method: OvhMethod, fields: Fields, requestedScopes: z.array(z.string()).optional(),
@@ -65,8 +64,8 @@ export const ConnectionMaterial = z.union([
 });
 export type ConnectionState = z.infer<typeof ConnectionMaterial>;
 
-export async function connectionMetadata(state: ConnectionState, facts: ConnectionFactValues = connectionFacts(state)) {
-  const { outputs } = connectionMethod(state.method);
+export async function connectionMetadata(state: ConnectionState) {
+  const facts = connectionFacts(state), { outputs } = connectionMethod(state.method);
   const fields = state.method.kind !== 'aws' && state.fields ? visibleConnectionFields(state.method.config.fields, state.fields) : {};
   return ConnectionMetadata.parse({
     methodId: state.methodId, methodKind: state.method.kind, generation: state.generation, appId: state.appId,

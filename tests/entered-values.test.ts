@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flowFixture } from './flow-support.js';
-import { CatalogMethod, ItemData, ItemResource, listOf } from '../shared/contracts.js';
-import { ConnectionMaterial, connectionLabels, connectionMetadata, keepsFields, sealedConnection } from '../shared/connections.js';
+import { CatalogMethod, ItemResource, listOf } from '../shared/contracts.js';
+import { keepsFields } from '../shared/connections.js';
 import { connectionMethod } from '../shared/connection-methods.js';
 import { sealValues } from '../shared/custody.js';
 import { decode, encode } from '../shared/encryption.js';
@@ -45,31 +45,6 @@ test('文書の中のアカウントを、見せる値として持つ', async t 
   assert.equal(item.data.connection?.account, 'robot@example-project.iam.gserviceaccount.com');
 });
 
-test('1つの文書として持っていた入力式の接続を、持ち主の端末が値を持つアイテムに持ち替え、同じIDで同じ出力を渡す', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  // As it was kept before: what was entered for the method is one sealed document, beside the facts of a connection.
-  const entered = ConnectionMaterial.parse({ format: 3, methodId: 'openai:api_key', method: await f.method('openai:api_key'),
-    generation: crypto.randomUUID(), appId: null, appGeneration: null, fields: { token: 'sk-document', projectId: 'proj_document' } });
-  const before = await f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, 'OpenAI', sealedConnection(entered),
-    await connectionMetadata(entered), { labels: connectionLabels(entered) });
-  const app = await f.saveApp('github:oauth');
-  const tokens = await f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, 'GitHub', encode('tokens'), {
-    state: 'ready', methodId: 'github:oauth', methodKind: 'oauth', appId: app.id, generation: crypto.randomUUID(),
-    accountId: 'account-1', accountVerified: true, scopes: [], scopesStatus: 'reported', outputs: ['GITHUB_TOKEN'] },
-  { labels: { account: 'GitHub account' } });
-  const key = async () => (await f.inputs([{ name: 'KEY', source: { id: before.id, output: 'OPENAI_API_KEY' } }])).environment.KEY;
-  assert.equal(await key(), 'sk-document');
-  assert.deepEqual(await f.client.keepEnteredAsValues(), [before.id]);
-  assert.deepEqual(await f.client.keepEnteredAsValues(), []);
-  const item = await view(f, before.id);
-  assert.deepEqual([item.name, item.data.method, item.data.values, item.data.connection?.outputs], ['OpenAI', 'openai:api_key',
-    [{ name: 'token', hidden: true, bytes: 11 }, { name: 'projectId', hidden: false, text: 'proj_document' }],
-    ['OPENAI_API_KEY', 'OPENAI_PROJECT_ID', 'OPENAI_ORG_ID']]);
-  assert.equal(await key(), 'sk-document');
-  // Tokens Foundation keeps for a connection stay its one hidden value.
-  assert.deepEqual(ItemData.parse((await f.client.read(tokens.id)).content.metadata).values, [{ name: 'connection', hidden: true, bytes: 6 }]);
-});
-
 test('入力した値を持つアイテムは、方法の秘密の値を見せる値にせず、値を入力する方法だけを名指す', async t => {
   const f = await flowFixture(); t.after(f.close);
   const recipients = await f.client.recipients({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, false);
@@ -92,78 +67,45 @@ test('入力した値を持つアイテムは、方法の秘密の値を見せ�
   assert.equal(decode((await f.client.itemValue((await f.client.read(kept.id)).content, 'token')).bytes), 'sk-hidden');
 });
 
-test('値を入力する方法のどれで持っていた接続も、値を持つアイテムに持ち替えたあと、入力した値と入力しなかった項目の扱いを変えずに同じ出力を渡す', { timeout: 240_000 }, async () => {
-  const document = (pointer: string) => JSON.stringify({ type: 'service_account',
-    ...pointer.split('/').slice(1).reduceRight<unknown>((inner, key) => ({ [key]: inner }), 'robot@example.test') as object });
+test('方法の既定値がある項目の値を持たないアイテムは、既定値を値として持つアイテムと同じ出力を渡す', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const catalog = await f.client.api.json('/api/connection-methods', {}, listOf(CatalogMethod));
   // A value each field accepts: the first of these its pattern matches.
-  const samples = (name: string) => ['entered-' + name, 'example.atlassian.net', 'https://storage.example.test', 'example.cybozu.com', '2222',
-    '-----BEGIN OPENSSH PRIVATE KEY-----\nentered\n-----END OPENSSH PRIVATE KEY-----', 'sbp_entered', 'tskey-api-entered'];
-  // The methods a few at a time, each few against a server of their own, so that none waits on the server's request limit.
-  let checked = 0;
-  for (let from = 0; ; from += 4) {
-    const f = await flowFixture();
-    try {
-      const catalog = await f.client.api.json('/api/connection-methods', {}, listOf(CatalogMethod));
-      const methods = catalog.items.filter(item => keepsFields(item));
-      if (from >= methods.length) { assert.ok(methods.length > 50 && checked > methods.length); break; }
-      const kept = [];
-      for (const { id: methodId, builtin: _builtin, availability: _availability, registration: _registration, defaultName: _defaultName,
-        ...method } of methods.slice(from, from + 4)) {
-        if (!keepsFields(method)) continue;
-        const account = method.kind === 'token' ? method.config.account : undefined, definitions = method.config.fields;
-        const sample = (field: (typeof definitions)[number]) => {
-          if (field.name === account?.field) return document(account.pointer);
-          if (field.choices) return field.choices[0]!.value;
-          const value = samples(field.name).find(value => !field.pattern || new RegExp(field.pattern, 'u').test(value));
-          assert.ok(value, methodId + ' ' + field.name + ' ' + field.pattern);
-          return value;
-        };
-        const all = Object.fromEntries(definitions.map(field => [field.name, sample(field)]));
-        // A field that depends on another is entered only while the other holds what it asks for.
-        const active = (field: (typeof definitions)[number]) => !field.when || field.when.values.includes(all[field.when.field]!);
-        const must = (field: (typeof definitions)[number]) => field.name === account?.field ||
-          field.required !== false && field.defaultValue === undefined || definitions.some(other => other.when?.field === field.name);
-        // Entered in full; with only what must be entered, as a command leaves the rest out; and with what may be left
-        // empty kept empty, as a form does.
-        const entries = [
-          definitions.filter(active).map(field => [field.name, all[field.name]!]),
-          definitions.filter(field => active(field) && must(field)).map(field => [field.name, all[field.name]!]),
-          definitions.filter(field => active(field) && (must(field) || field.required === false))
-            .map(field => [field.name, must(field) ? all[field.name]! : '']),
-        ];
-        // An item keeps at least one value, so a connection for which nothing was entered has nothing to keep that way.
-        for (const fields of new Map(entries.filter(list => list.some(([, value]) => value))
-          .map(list => [JSON.stringify(list), Object.fromEntries(list) as Record<string, string>])).values()) {
-          const state = ConnectionMaterial.parse({ format: 3, methodId, method, generation: crypto.randomUUID(), appId: null, appGeneration: null, fields });
-          const saved = await f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, method.name, sealedConnection(state),
-            await connectionMetadata(state), { labels: connectionLabels(state) });
-          kept.push({ id: saved.id, methodId, method, fields });
-        }
+  const samples = (name: string) => ['entered-' + name, 'https://storage.example.test', '2222',
+    '-----BEGIN OPENSSH PRIVATE KEY-----\nentered\n-----END OPENSSH PRIVATE KEY-----'];
+  const checked = [];
+  for (const method of catalog.items) {
+    if (!keepsFields(method) || !method.config.fields.some(field => field.defaultValue)) continue;
+    const definitions = method.config.fields;
+    const all = Object.fromEntries(definitions.map(field => {
+      const value = field.defaultValue || field.choices?.[0]!.value ||
+        samples(field.name).find(value => !field.pattern || new RegExp(field.pattern, 'u').test(value));
+      assert.ok(value, method.id + ' ' + field.name);
+      return [field.name, value];
+    }));
+    // A field that depends on another is entered only while the other holds what it asks for.
+    const active = definitions.filter(field => !field.when || field.when.values.includes(all[field.when.field]!));
+    // Kept as `foundation keep --method` keeps them: only the values named, with nothing filled in for the rest.
+    const given = async (fields: Record<string, string>) => {
+      const saved = await f.client.saveItem({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, method.name,
+        active.flatMap(field => fields[field.name] === undefined ? [] : field.secret === false
+          ? [{ name: field.name, hidden: false as const, text: fields[field.name]! }]
+          : [{ name: field.name, hidden: true as const, bytes: encode(fields[field.name]!) }]), { method: method.id });
+      const outputs: Record<string, string> = {};
+      for (const output of connectionMethod(method).outputs) {
+        // An output a method gives as a file is not in the environment.
+        try { outputs[output] = String((await f.inputs([{ name: 'VALUE', source: { id: saved.id, output } }])).environment.VALUE); }
+        catch (error) { outputs[output] = 'refused: ' + (error instanceof Error ? error.message : String(error)); }
       }
-      const given = async ({ id, method }: (typeof kept)[number]) => {
-        const state = await f.client.connection(id), outputs: Record<string, string> = {};
-        for (const output of connectionMethod(method).outputs) {
-          try { outputs[output] = (await f.inputs([{ name: 'VALUE', source: { id, output } }])).environment.VALUE!; }
-          catch (error) { outputs[output] = 'refused: ' + (error instanceof Error ? error.message : String(error)); }
-        }
-        return { entered: Object.fromEntries(Object.entries(state.fields ?? {}).filter(([, value]) => value)), outputs };
-      };
-      const before = [];
-      for (const connection of kept) before.push(await given(connection));
-      assert.deepEqual(before.map(({ entered }) => entered),
-        kept.map(({ fields }) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value))));
-      const moved = await f.client.keepEnteredAsValues();
-      assert.deepEqual(kept.filter(({ id }) => !moved.includes(id)).map(({ methodId, fields }) => [methodId, Object.keys(fields)]), []);
-      assert.equal(moved.length, kept.length);
-      for (const [index, connection] of kept.entries()) {
-        const item = await view(f, connection.id);
-        assert.equal(item.data.method, connection.methodId);
-        assert.deepEqual(await given(connection), before[index], connection.methodId + ' ' + JSON.stringify(Object.keys(connection.fields)));
-        // Only what the method shows, and the account a document names, is read without opening the item.
-        for (const value of item.data.values) assert.ok(value.hidden || value.name === 'account' ||
-          connection.method.config.fields.some(field => field.name === value.name && field.secret === false), connection.methodId + ' ' + value.name);
-      }
-      checked += kept.length;
-    } finally { await f.close(); }
+      return outputs;
+    };
+    const must = Object.fromEntries(active.filter(field => field.required !== false && !field.defaultValue).map(field => [field.name, all[field.name]!]));
+    const left = await given(must);
+    assert.deepEqual(left, await given({ ...must, ...Object.fromEntries(active.filter(field => field.defaultValue).map(field => [field.name, field.defaultValue!])) }),
+      method.id);
+    assert.ok(!Object.values(left).some(value => value.includes('required service fields')), method.id);
+    if (method.id === 'ssh:key') assert.equal(left.SSH_PORT, '22');
+    checked.push(method.id);
   }
+  assert.ok(checked.includes('ssh:key') && checked.length > 2);
 });

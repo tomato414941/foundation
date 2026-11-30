@@ -1,4 +1,3 @@
-import { tokenConnectionFacts } from '../shared/connection-facts.js';
 import type { ConnectionState } from '../shared/connections.js';
 import { credentialOutput } from '../shared/values.js';
 import { connectionValues } from '../shared/connection-fields.js';
@@ -9,7 +8,6 @@ function specification(value: ConnectionState) {
   return value.method.config;
 }
 export class TokenConnection implements ConnectionProvider {
-  facts = tokenConnectionFacts;
   needsRenewal() { return false; }
   async outputs(value: ConnectionState) {
     const spec = specification(value);

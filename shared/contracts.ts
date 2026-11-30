@@ -362,9 +362,10 @@ export const distinctNames = (values: Array<{ name: string }>) => new Set(values
 export const ItemValues = z.array(ItemValue).min(1).max(32).refine(distinctNames, 'Give each value of an item its own name.');
 const Fields = z.record(z.string().max(100), z.string().max(16384));
 // How an item made through a method of a service stands with that service: the connection it holds. It is kept beside
-// what is sealed, and names the method by id; display names are not part of it: they travel as labels.
+// what is sealed, and names the method by id; display names are not part of it: they travel as labels. An item holds a
+// connection where Foundation obtains its tokens at the service: what is entered for a method is the item's values.
 export const ConnectionMetadata = z.object({
-  methodId: z.string().min(1).max(200), methodKind: AuthKind,
+  methodId: z.string().min(1).max(200), methodKind: AuthKind.extract(['oauth', 'aws', 'ovh']),
   generation: Id, appId: Id.nullable(),
   accountId: z.string().max(2000).nullable(), accountVerified: z.boolean(),
   scopes: z.array(z.string().max(1000)).max(200), scopesStatus: z.enum(['unknown', 'requested', 'reported']),

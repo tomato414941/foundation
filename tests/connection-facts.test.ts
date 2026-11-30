@@ -2,9 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConnectionMaterial, connectionMetadata } from '../shared/connections.js';
 import { connectionFacts } from '../shared/connection-facts.js';
-import { AwsConnection } from '../runtime/aws-connection.js';
-import { OAuthConnection } from '../runtime/oauth-connection.js';
-import { TokenConnection } from '../runtime/token-connection.js';
 
 const base = { format: 3, generation: 'f109ab1d-bdc6-4eb6-bb2a-3adfc8e831e3', appId: null, appGeneration: null };
 const identity = { accountId: '123456789012', principalId: 'EXAMPLE', arn: 'arn:aws:iam::123456789012:user/Example' };
@@ -37,15 +34,9 @@ test('認証方式に対応する認証情報とアプリだけを受け付け�
   });
 });
 
-test('各方式のProviderが秘密を含まないメタデータを認証情報に結び付ける', async t => {
-  const providers = {
-    oauth: new OAuthConnection({ send: async () => { throw new Error('Not used by observations.'); } }),
-    token: new TokenConnection(),
-    aws: new AwsConnection({ obtain: async () => { throw new Error('Not used by observations.'); } }),
-  };
-  for (const state of materials()) await t.test(state.method.kind, async () => {
-    const facts = providers[state.method.kind].facts(state), metadata = await connectionMetadata(state, facts);
-    assert.deepEqual(facts, connectionFacts(state));
+test('Foundationが保つ認証情報から、秘密を含まないメタデータを作る', async t => {
+  for (const state of materials().filter(state => state.method.kind !== 'token')) await t.test(state.method.kind, async () => {
+    const facts = connectionFacts(state), metadata = await connectionMetadata(state);
     assert.equal(JSON.stringify(facts).includes('private-'), false);
     assert.equal(metadata.accountId, facts.accountVerified ? facts.accountId : null);
     assert.deepEqual(metadata.scopes, facts.scopes);

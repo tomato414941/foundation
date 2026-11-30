@@ -594,8 +594,6 @@ async function main(argv: string[]) {
   }
   if (command === 'seal') {
     const { custody } = await privateClient(client), result = await custody.reprotectPending();
-    // What this machine entered for a method, kept as one document before, is kept as the values of its item.
-    await custody.keepEnteredAsValues();
     await output(result, args);
     return result.failed.length ? 1 : 0;
   }

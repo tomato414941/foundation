@@ -1,7 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { AppState, ConnectionState } from '../shared/connections.js';
-import { tokenConnectionFacts } from '../shared/connection-facts.js';
 import { connectionValues } from '../shared/connection-fields.js';
 import { responseJson } from '../shared/http.js';
 import type { Transport } from '../shared/http.js';
@@ -37,7 +36,6 @@ function specification(value: ConnectionState) {
 }
 
 export class VultrRoleConnection implements ConnectionProvider {
-  facts = tokenConnectionFacts;
   private sessions = new Map<string, z.infer<typeof Session>>();
   private pending = new Map<string, Promise<z.infer<typeof Session>>>();
   constructor(readonly transport: Transport,

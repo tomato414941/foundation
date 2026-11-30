@@ -229,28 +229,6 @@ export class CustodyClient {
     }
     return { done, failed };
   }
-  // What this principal holds that was entered for a method and is still kept as one document, as it was before items
-  // kept such fields as their values, is kept as the values of its item from now on. One that cannot change now is
-  // left for another time.
-  async keepEnteredAsValues() {
-    const kept: string[] = [];
-    for (let after: string | null = null; ;) {
-      const page: { items: ResourceView[]; next: string | null } = await this.api.json('/api/principals/' + this.principalId + '/resources?' +
-        new URLSearchParams({ holding: 'connection', limit: '200', ...(after ? { after } : {}) }), {}, listOf(Resource));
-      for (const item of page.items) {
-        if (item.kind !== 'item' || item.ownerId !== this.principalId || item.data.method || !item.permissions.includes('update')) continue;
-        try {
-          const previous = await this.latest(item.id);
-          const method = catalogDefinition(await this.api.json('/api/connections/' + item.id + '/method', {}, CatalogMethod));
-          if (!previous.opens || !keepsFields(method)) continue;
-          await this.saveFields({ id: item.id, ownerId: item.ownerId }, item.name, await this.opened(previous.content, method), { previous });
-          kept.push(item.id);
-        } catch { /* Left as it is kept, and tried again the next time. */ }
-      }
-      if (!page.next) return kept;
-      after = page.next;
-    }
-  }
   // The items to open for a command, with the application each connection was made with.
   async sourceContents(ids: string[]) {
     const sources = new Map<string, Saved>();

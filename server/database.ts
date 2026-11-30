@@ -7,6 +7,7 @@ import { migrateItems } from './migrations/019-items.js';
 import { migrateUploadHistory } from './migrations/020-upload-history.js';
 import { migrateOneKind } from './migrations/021-one-kind.js';
 import { migrateNames } from './migrations/022-names.js';
+import { migrateEnteredValues } from './migrations/023-entered-values.js';
 import type { PoolClient, QueryResultRow } from 'pg';
 
 export type Queryable = Pick<pg.Pool, 'query'>;
@@ -17,7 +18,8 @@ const SqlMigrations = ['012-ssh-records', '013-no-key-rotations', '014-server-de
   '017-ssh-connections'];
 // Migrations that read what the vault keeps encrypted, applied after those above, in order.
 const VaultMigrations = [['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
-  ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames]] as const;
+  ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
+  ['023-entered-values', migrateEnteredValues]] as const;
 const RequiredMigrations = [SchemaMigration, ...SqlMigrations, ...VaultMigrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;

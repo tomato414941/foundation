@@ -1,6 +1,5 @@
 import { JsonObject } from '../shared/contracts.js';
 import { ConnectionMaterial, TokenMaterial } from '../shared/connections.js';
-import { oauthConnectionFacts } from '../shared/connection-facts.js';
 import type { AppState, ConnectionState } from '../shared/connections.js';
 import { selectScopes } from '../shared/connection-methods.js';
 import { OAuth } from '../shared/oauth.js';
@@ -21,7 +20,6 @@ function checkpoint(value: ConnectionCheckpoint) {
 }
 
 export class OAuthConnection implements ConnectionProvider {
-  facts = oauthConnectionFacts;
   constructor(readonly transport: Transport) {}
   private oauth(signal?: AbortSignal) {
     return new OAuth({ send: request => this.transport.send({ ...request,
