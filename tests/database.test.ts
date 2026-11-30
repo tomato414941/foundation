@@ -132,9 +132,9 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
     ['item.save', { ownerId: owner.actor.id, name: 'Asked value', values: one }, []]);
 });
 
-test('移行で接続とアプリをアイテムにし、封じた内容を開けるまま保ち、同じ名前の接続と過去の実行結果とトークン更新の結果も保つ', async t => {
+test('接続とアプリをアイテムに移行しても、元の名前と暗号化した内容、更新・実行の記録、譲渡の依頼を保つ', async t => {
   const f = await fixture(); t.after(f.close);
-  const owner = await f.person('Owner');
+  const owner = await f.person('Owner'), receiver = await f.person('Receiver');
   const held = { state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null,
     accountId: 'account-1', accountVerified: true, scopes: ['read'], scopesStatus: 'reported', outputs: ['ACCESS_TOKEN'] };
   const registered = { methodId: 'provider:oauth', clientId: 'client-1', generation: randomUUID() };
@@ -145,6 +145,27 @@ test('移行で接続とアプリをアイテムにし、封じた内容を開�
   // The account a connection names is a label kept beside it, which its device gives when it saves it.
   await f.db.pool.query(`UPDATE resources SET data=jsonb_set(data,'{connection,account}','"person@example.test"') WHERE data ? 'connection'`);
   const before = (await f.custody.read(owner.actor, first.id)).content;
+  const to = receiver.actor.id, transfers = [];
+  for (const [item, part, state] of [[second, 'connection', 'pending'], [application, 'application', 'approved']] as const) {
+    const id = randomUUID(), current = await f.custody.read(owner.actor, item.id);
+    const resealed = await resealItem(current.content, owner.keys, [{ publicKey: receiver.keys.publicKey }], current.content.revision + 1);
+    const input = { id: item.id, to, version: current.version, content: { revision: resealed.revision, updatedAt: resealed.updatedAt,
+      metadata: resealed.metadata[part]!, sealed: resealed.values[0]!.sealed } };
+    const proposal = { kind: 'transfer', itemId: item.id, to };
+    const operation = { name: 'resource.transfer', input, inputs: [] };
+    const record = await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id);
+    await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at,answered_at,answered_by)
+      VALUES($1,$2,$3,$3,$4,$5,$6,now()+interval '1 day',CASE WHEN $4='approved' THEN now() END,
+        CASE WHEN $4='approved' THEN $3::uuid END)`, [id, owner.actor.id, to, state, record, proposal]);
+    if (state === 'approved') {
+      const operationId = randomUUID(), snapshot = { actor: { ...owner.actor, agreedBy: to, approvalId: id }, input,
+        result: null, proof: null, continuation: null, inFlight: false, submission: null };
+      await f.db.pool.query(`INSERT INTO operations(id,request_id,owner_id,actor_id,name,state,record)
+        VALUES($1,$2,$3,$3,$4,'stopped',$5)`, [operationId, id, owner.actor.id, operation.name,
+        await f.vault.encrypt(snapshot, 'operation:' + operationId)]);
+    }
+    transfers.push({ id, itemId: item.id, part, state });
+  }
   // The database as it was before: a connection and an application are kinds of their own, each sealed as one document
   // beside what was kept of it, and a token update that finished keeps what it sealed in that form.
   const renewal = randomUUID();
@@ -162,6 +183,7 @@ test('移行で接続とアプリをアイテムにし、封じた内容を開�
       data=coalesce(data->'connection',data->'application') WHERE data ? 'connection' OR data ? 'application';
     ALTER TABLE resources ADD CONSTRAINT resources_kind_check CHECK (kind IN ('item','connection','service','method','app','object'));
     CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name) WHERE kind <> 'connection'`);
+  await f.db.pool.query('UPDATE resources SET name=$2 WHERE id=$1', [plain.id, application.name]);
   const saved = randomUUID(), connected = randomUUID(), shown = { ownerId: owner.actor.id, version: 1,
     createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), permissions: ['read'] };
   const record = (result: unknown) => ({ actor: owner.actor, input: { ownerId: owner.actor.id }, result, proof: null, continuation: null,
@@ -186,7 +208,9 @@ test('移行で接続とアプリをアイテムにし、封じた内容を開�
     { values: [{ name: 'application', hidden: true, bytes: 13 }], application: { ...registered, fields: {} } });
   assert.deepEqual((await c.resources.view(owner.actor, await c.resources.get(plain.id))).data, { values: [{ name: 'value', hidden: true, bytes: 11 }] });
   assert.deepEqual((await c.resources.list(owner.actor, owner.actor.id, { query: 'Account' })).items.map(item => item.id).sort(),
-    [first.id, second.id, plain.id].sort());
+    [first.id, second.id].sort());
+  assert.deepEqual((await c.resources.list(owner.actor, owner.actor.id, { query: 'Client' })).items.map(({ id, name }) => [id, name]).sort(),
+    [[application.id, 'Client'], [plain.id, 'Client']].sort());
   // What is sealed is what was sealed, and what the item says of it matches, so its holder's device seals it again.
   const current = await c.custody.read(owner.actor, first.id);
   assert.deepEqual([current.content.values[0]!.sealed, current.content.metadata], [before.values[0]!.sealed, { values: tokens, connection: held }]);
@@ -201,6 +225,16 @@ test('移行で接続とアプリをアイテムにし、封じた内容を開�
     { ...shown, id: first.id, kind: 'item', name: 'Account', data: { values: tokens,
       connection: { ...held, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } } },
   ]);
+  await c.operations.runApprovedPending();
+  for (const { id, itemId, part, state } of transfers) {
+    const request = state === 'pending' ? await c.requests.approve(receiver.actor, id) : await c.requests.get(receiver.actor, id);
+    assert.equal(request.state, 'approved');
+    assert.equal(request.performed?.state, 'succeeded');
+    assert.equal((await c.resources.get(itemId)).owner_id, to);
+    const { content } = await c.custody.read(receiver.actor, itemId);
+    assert.equal(decode(await openValue(content, part, receiver.keys.privateKey, receiver.keys.publicKey)),
+      part === 'connection' ? 'second-tokens' : 'client-secret');
+  }
 });
 
 test('移行で過去のファイル保存の結果を保ち、確認待ちのファイルも承認して保存できる', async t => {
