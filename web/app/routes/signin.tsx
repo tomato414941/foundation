@@ -4,7 +4,7 @@ import { InputField } from '../form-fields';
 import { Notice } from '../components';
 import { Fingerprint as FingerprintIcon } from 'lucide-react';
 import { useState } from 'react';
-import { Form, useActionData, useLoaderData, useSearchParams } from 'react-router';
+import { Form, Link, useActionData, useLoaderData, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/signin';
 import { actionResult, api, formText, safeReturn, session } from '../api';
@@ -103,6 +103,9 @@ export default function Signin() {
             )}
           </div>
         </Panel>
+        <Link to="/privacy" className="self-center text-xs text-muted-foreground underline-offset-4 hover:underline">
+          {t('privacyPolicy')}
+        </Link>
       </Page>
     </div>
   );

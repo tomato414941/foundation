@@ -102,6 +102,7 @@ const words: Record<string, [string, string]> = {
   signup: ['アカウントを作成', 'Create account'],
   signinTitle: ['Foundationにサインイン', 'Sign in to Foundation'],
   signinDescription: ['接続とアイテムを管理します。', 'Manage connections and items.'],
+  privacyPolicy: ['プライバシーポリシー', 'Privacy Policy'],
   passkeySignin: ['パスキーでサインイン', 'Sign in with a passkey'],
   passkeyCreate: ['パスキーを作成', 'Create a passkey'],
   email: ['メールアドレス', 'Email address'],
