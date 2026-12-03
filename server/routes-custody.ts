@@ -6,9 +6,30 @@ import type { Context } from './context.js';
 import * as C from '../shared/contracts.js';
 import * as P from '../shared/protocol.js';
 import { ConnectionShare, ConnectionSharePermission } from '../shared/connection-sharing.js';
+import { segmentBytes, segmentOverhead } from '../shared/encryption.js';
+import { fail } from './errors.js';
 
 export async function routesCustody(app: ApiApp, context: Context) {
-  const { custody, connectionOperations: operations } = context;
+  const { custody, contents, connectionOperations: operations } = context;
+  // A value too large for its item to carry is kept apart from it: its device puts it here in encrypted segments, in
+  // order, and names it in the item it saves; whoever may open the item reads them.
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: segmentBytes + segmentOverhead },
+    (_request, body, done) => done(null, body));
+  const SegmentParams = C.IdParams.extend({ index: z.coerce.number().int().min(0).max(999_999) });
+  app.post('/api/contents', {
+    schema: { body: z.object({}).strict(), response: { 201: z.object({ id: C.Id }) } },
+  }, async (request, reply) => reply.code(201).send(await contents.create(actor(request))));
+  app.put('/api/contents/:id/segments/:index', {
+    schema: { params: SegmentParams, response: { 200: C.Ok } },
+  }, async request => {
+    if (!Buffer.isBuffer(request.body)) fail(400, 'binary_required', 'Put the segment as application/octet-stream.');
+    await contents.put(actor(request), request.params.id, request.params.index, request.body);
+    return { ok: true as const };
+  });
+  app.get('/api/contents/:id/segments/:index', {
+    schema: { params: SegmentParams },
+  }, async (request, reply) => reply.header('content-type', 'application/octet-stream').header('cache-control', 'no-store')
+    .send(Buffer.from(await contents.segment(actor(request), request.params.id, request.params.index))));
   app.post('/api/oauth/relays', {
     schema: { body: P.RegisterRelay, response: { 201: P.OAuthRelay } },
   }, async (request, reply) => reply.code(201).send(await context.oauthRelays.register(actor(request), request.body)));

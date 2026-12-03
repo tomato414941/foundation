@@ -8,6 +8,7 @@ import { createContext } from '../../dist/server/context.js';
 import { Client } from '../../dist/cli/src/client.js';
 import { saveIdentity } from '../../dist/cli/src/config.js';
 import { CustodyClient } from '../../dist/shared/client.js';
+import { contentLimit } from '../../dist/shared/custody.js';
 import { encode, newIdentityKeys, publicPart } from '../../dist/shared/encryption.js';
 import { cleanupIdentities } from './cleanup.mjs';
 
@@ -54,18 +55,17 @@ try {
   assert.equal(await new Promise(resolve => command.once('close', resolve)), 0);
   assert.equal(printed, 'opened');
   await assert.rejects(caller.custody.read(input.id));
-  if (context.objects.store.enabled) {
-    const content = 'Foundation release storage verification';
-    const file = await caller.client.json('/api/principals/' + caller.id + '/objects?name=release-check.txt&contentType=text/plain',
-      { method: 'POST', raw: encode(content) });
+  // A value larger than an item carries is kept apart from it, encrypted in the bucket; its owner reads it back as it
+  // was, and the bucket gives it up once the item is gone.
+  if (context.contents.store.enabled) {
+    const large = new Uint8Array(contentLimit + 1).map((_, index) => index % 251);
+    const file = await owner.custody.saveItem({ id: crypto.randomUUID(), ownerId: owner.id }, 'Release file',
+      [{ name: 'value', hidden: true, bytes: large }]);
     resources.push(file.id);
-    assert.equal(file.kind, 'object');
-    const listed = await caller.client.json('/api/principals/' + caller.id + '/resources?kind=object');
-    assert.ok(listed.items.some(item => item.id === file.id && item.kind === 'object'));
-    const linked = await caller.client.json('/api/operations', { method: 'POST', body: { name: 'object.link', input: { id: file.id } } });
-    assert.equal(linked.state, 'succeeded');
-    const downloaded = await fetch(linked.result.url, { signal: AbortSignal.timeout(30_000), redirect: 'error' });
-    assert.equal(downloaded.status, 200); assert.equal(await downloaded.text(), content);
+    const { content } = await owner.custody.read(file.id);
+    assert.ok('content' in content.values[0].sealed);
+    assert.deepEqual(await owner.custody.value(content, 'value'), large);
+    await assert.rejects(caller.custody.api.bytes('/api/contents/' + content.values[0].sealed.content.id + '/segments/0'));
     storageVerified = true;
   }
   finished = true;
@@ -73,12 +73,12 @@ try {
   const failures = [];
   for (const id of resources.reverse()) {
     try {
-      const row = await context.resources.get(id), actor = { id: row.owner_id };
-      if (row.kind === 'object') await context.objects.remove(actor, row);
-      else await context.resources.delete(actor, row);
+      const row = await context.resources.get(id);
+      await context.resources.delete({ id: row.owner_id }, row);
     }
     catch (error) { failures.push(error); }
   }
+  await context.contents.collect().catch(error => failures.push(error));
   if (!failures.length) {
     const ids = identities.map(value => typeof value === 'string' ? value : value.id);
     await cleanupIdentities(context.db, ids);

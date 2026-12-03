@@ -1,7 +1,6 @@
 import type { ResourceKindName, ResourceView } from '../../shared/contracts';
 export const sections = {
   items: 'item',
-  storage: 'object',
   definitions: 'service',
   methods: 'method',
 } as const;

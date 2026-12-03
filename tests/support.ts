@@ -23,6 +23,8 @@ import type { Actor } from '../server/authorization.js';
 import { KeyResets } from '../server/key-resets.js';
 import { Custody } from '../server/custody.js';
 import { KeySharing } from '../server/key-sharing.js';
+import { Contents } from '../server/contents.js';
+import { MemoryBucket } from './fakes.js';
 
 function testDatabaseUrl() {
   const value = process.env.TEST_DATABASE_URL;
@@ -68,8 +70,8 @@ export async function fixture(overrides: Record<string, string> = {}) {
     FOUNDATION_LOG_LEVEL: 'silent',
     ...overrides,
   });
-  const db = new Database(databaseUrl, { schema });
-  await db.migrate(config);
+  const db = new Database(databaseUrl, { schema }), bucket = new MemoryBucket();
+  await db.migrate(config, bucket);
   const vault = await Vault.initialize(db, config);
   const authorization = new Authorization(db),
     audit = new Audit(db),
@@ -79,7 +81,7 @@ export async function fixture(overrides: Record<string, string> = {}) {
     relations = new Relations(db, authorization, audit, principals, resources);
   const authentication = new Authentication(db, principals, authorization, audit, mailer, config),
     keyResets = new KeyResets(db, authorization, audit, config);
-  const custody = new Custody(resources, relations);
+  const contents = new Contents(resources, bucket, config.FOUNDATION_INCLUDED_STORAGE_BYTES), custody = new Custody(resources, relations, contents);
   principals.keySharing = new KeySharing(custody);
   async function person(name = 'Owner') {
     const identityKeys = await newIdentityKeys();
@@ -106,7 +108,9 @@ export async function fixture(overrides: Record<string, string> = {}) {
   return {
     config,
     db,
+    bucket,
     vault,
+    contents,
     custody,
     authorization,
     audit,

@@ -103,7 +103,7 @@ test('渡す内容が受け取り先で開ける人向けに包まれていて�
 
 test('暗号化していない項目は秘密鍵を開かずに譲渡を依頼し承認後の項目を返す', async t => {
   const f = await flowFixture(); t.after(f.close);
-  const file = await f.resources.insert(f.owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(f.owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const asked = RequestView.parse(await transferResource(f.api(f.owner.token), file.id, f.stranger.actor.id,
     () => { throw new Error('This device has no private keys.'); }));
   assert.equal(asked.state, 'pending');
@@ -120,7 +120,7 @@ test('暗号化していない項目は秘密鍵を開かずに譲渡を依頼�
 test('受け取る権限をすでに持つ相手への譲渡は暗号化の有無によらず更新後の項目を返す', async t => {
   const f = await flowFixture(); t.after(f.close);
   const recipient = await f.principals.create('Owned recipient', null, f.owner.actor.id);
-  const file = await f.resources.insert(f.owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(f.owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   for (const item of [f.resource, file]) {
     const received = Resource.parse(await transfer(f.client, item.id, recipient.id));
     assert.equal(received.id, item.id);
@@ -132,7 +132,7 @@ test('受け取る権限をすでに持つ相手への譲渡は暗号化の有�
 
 test('暗号化していない項目も現在の版を指定して渡し古い版の依頼では現在の値を保つ', async t => {
   const f = await flowFixture(); t.after(f.close);
-  const file = await f.resources.insert(f.owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(f.owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const path = '/api/resources/' + file.id + '/transfer';
   await assert.rejects(f.api(f.owner.token).json(path, { method: 'POST', body: { to: f.stranger.actor.id } }),
     { code: 'invalid_input' });
@@ -145,7 +145,7 @@ test('暗号化していない項目も現在の版を指定して渡し古い�
 
 test('暗号化していない項目を承認待ちの間に更新したら譲渡を行わず、更新後の値を現在の所有者に保つ', async t => {
   const f = await flowFixture(); t.after(f.close);
-  const file = await f.resources.insert(f.owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(f.owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const asked = RequestView.parse(await transfer(f.client, file.id, f.stranger.actor.id));
   const changed = await f.resources.rename(f.owner.actor, file, 'revised.txt');
   await failedTransfer(f, asked.id, 'changed');
@@ -190,11 +190,11 @@ test('譲渡を依頼したキーが承認前に取り消されたら現在の�
   assert.equal(await f.openValue(f.resource.id), 'confidential-value');
 });
 
-for (const kind of ['item', 'object'] as const) for (const action of ['decline', 'withdraw'] as const)
+for (const kind of ['item', 'service'] as const) for (const action of ['decline', 'withdraw'] as const)
   test(kind + 'の譲渡の依頼を' + (action === 'decline' ? '断る' : '取り下げる') + 'と現在の所有者と内容を保つ', async t => {
     const f = await flowFixture(); t.after(f.close);
     const item = kind === 'item' ? f.resource
-      : await f.resources.insert(f.owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+      : await f.resources.insert(f.owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
     const asked = RequestView.parse(await transfer(f.client, item.id, f.stranger.actor.id));
     const stopped = await f.api(action === 'decline' ? f.stranger.token : f.owner.token).json(
       '/api/requests/' + asked.id + '/' + action, { method: 'POST', body: {} }, RequestView);

@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util';
 import { spawn } from 'node:child_process';
 import { hostname } from 'node:os';
+import { openAsBlob } from 'node:fs';
 import { open as openFile, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -368,7 +369,7 @@ async function keep(client: Client, args: Arguments, owner: string) {
   const given: ItemValueInput[] = [
     ...(await namedValues(args.values.shown ?? [], '--shown')).map(([value, text]) => ({ name: value, hidden: false as const, text })),
     ...(args.values.file || args.values.stdin ? [{ name: 'value', hidden: true as const,
-      bytes: new Uint8Array(args.values.file ? await readFile(args.values.file) : await stdin(1_000_000)) }] : []),
+      bytes: args.values.file ? await openAsBlob(args.values.file) : new Uint8Array(await stdin(Infinity)) }] : []),
     ...(await namedValues(args.values.hidden ?? [], '--hidden')).map(([value, text]) => ({ name: value, hidden: true as const,
       bytes: new TextEncoder().encode(text) })),
   ];
@@ -381,18 +382,17 @@ async function keep(client: Client, args: Arguments, owner: string) {
     if (item.kind === 'item' && item.name === name && !item.data.application && (item.data.method || !item.data.connection)) {
       existing = item; break;
     }
-  // The values are sealed on this machine for everyone Foundation lists as able to open the item. What the item holds
-  // and is not given again is kept, which means opening it here.
+  // The values are sealed on this machine for everyone Foundation lists as able to open the item. A hidden value the
+  // item holds and is not given again stays as it is sealed, which takes this machine being able to open it.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
   const held = existing?.data.values ?? [], unnamed = held.filter(value => !given.some(entry => entry.name === value.name));
   if (previous && !previous.opens && unnamed.some(value => value.hidden))
     throw new Error('This item is not sealed for the key of this identity yet. Give each of its hidden values again: ' +
       unnamed.flatMap(value => value.hidden ? [value.name] : []).join(', ') + '.');
-  const opened = previous && unnamed.some(value => value.hidden) ? await custody.values(previous.content) : [];
   // A value keeps its place in the item when it is given again, and a new one comes after those the item has.
   const values = [
     ...held.map((value): ItemValueInput => given.find(entry => entry.name === value.name)
-      ?? (value.hidden ? opened.find(entry => entry.name === value.name)! : value)),
+      ?? (value.hidden ? { name: value.name, hidden: true, kept: value.name } : value)),
     ...given.filter(value => !held.some(entry => entry.name === value.name)),
   ];
   if (!values.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
@@ -555,15 +555,16 @@ async function main(argv: string[]) {
   if (command === 'export') {
     // Foundation sends the values sealed; this machine opens those sealed for its key, so that the file holds them.
     const path = requireArgument(args.values.output, 'Choose an export file with --output FILE.');
-    const keys = deviceKeys(client), sealed: string[] = [];
+    const keys = deviceKeys(client), sealed: string[] = [], { segments } = (await privateClient(client)).custody;
     const response = await client.response('/api/principals/' + owner + '/export');
     await download((async function* () {
       const lines = createInterface({ input: body(response), crlfDelay: Infinity });
       for await (const line of lines) {
         if (!line) continue;
-        const opened = await openExportLine(line, keys);
+        const opened = await openExportLine(line, keys, segments);
         if (opened.sealed) sealed.push(opened.sealed);
-        yield opened.line + '\n';
+        yield* opened.pieces;
+        yield '\n';
       }
     })(), path, !!args.values.force);
     print({ path: resolve(path), sealed });
@@ -587,9 +588,10 @@ async function main(argv: string[]) {
     const { custody } = await privateClient(client), saved = await custody.read(id);
     const kept = ItemData.parse(saved.content.metadata);
     if (kept.connection || kept.application) throw new Error('Choose an item of values. Tokens kept for a connection are used with exec.');
-    const { bytes } = await custody.itemValue(saved.content, args.values.value);
-    if (args.values.output) await secureWrite(args.values.output, bytes, !!args.values.force);
-    else process.stdout.write(bytes);
+    // A value is written a piece at a time, so that one kept apart from its item is never whole in memory.
+    const pieces = custody.itemPieces(saved.content, args.values.value);
+    if (args.values.output) await download(pieces, args.values.output, !!args.values.force);
+    else await pipeline(Readable.from(pieces), process.stdout, { end: false });
     return 0;
   }
   if (command === 'seal') {

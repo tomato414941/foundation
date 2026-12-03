@@ -11,8 +11,8 @@ const CREATED: Record<string, readonly [string, string]> = {
   method: ['接続方法を作る', 'Create a connection method'],
 };
 
-export function defineResources(definitions: DefinitionRegistry, services: Pick<OperationServices, 'authorization' | 'resources' | 'catalog' | 'objects' | 'relations' | 'custody'>) {
-  const { authorization, resources, catalog, objects, relations, custody } = services;
+export function defineResources(definitions: DefinitionRegistry, services: Pick<OperationServices, 'authorization' | 'resources' | 'catalog' | 'relations' | 'custody'>) {
+  const { authorization, resources, catalog, relations, custody } = services;
   const bind = definitions.bind.bind(definitions);
   definitions.define('resource.create', z.object({ ownerId: C.Id, resource: C.NewResource }).strict(),
     input => CREATED[String((input.resource as Record<string, C.JsonValue>)?.kind)] ?? ['項目を作る', 'Create an item'],
@@ -57,9 +57,7 @@ export function defineResources(definitions: DefinitionRegistry, services: Pick<
   bind({ name: 'resource.update', method: 'PATCH', path: '/api/resources/:id', schema: { params: C.IdParams,
     body: C.UpdateResource, response: { 200: C.Resource } }, input: (params, body) => ({ id: params.id, changes: body }) });
   definitions.define('resource.delete', idInput, ['項目を削除する', 'Delete an item'], async (who, input) => {
-    const row = await resources.get(input.id);
-    if (row.kind === 'object') await objects.remove(who, row);
-    else await resources.delete(who, row);
+    await resources.delete(who, await resources.get(input.id));
     return ok();
   });
   bind({ name: 'resource.delete', method: 'DELETE', path: '/api/resources/:id', schema: { params: C.IdParams,

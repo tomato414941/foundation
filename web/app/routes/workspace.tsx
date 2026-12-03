@@ -50,7 +50,7 @@ export default function Workspace() {
   }).find(item => item?.id === detail);
   const sectionPath = `/p/${data.principal.id}/${section}`;
   const detailLabel = resource?.name ?? t(section === 'settings' ? detail ?? 'general'
-    : detail === 'new' ? location.search.includes('as=connection') ? 'connect' : section === 'storage' ? 'upload' : 'create' : 'details');
+    : detail === 'new' ? location.search.includes('as=connection') ? 'connect' : 'create' : 'details');
   return (
     <>
       <Breadcrumb aria-label={t('breadcrumb')} className="mx-auto mb-6 max-w-6xl">

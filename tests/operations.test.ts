@@ -205,7 +205,10 @@ test('前のサインインを終えても、同じ本人の新しいサイン�
       const value = response.json();
       if (response.statusCode >= 400) throw new DomainError(response.statusCode, value.error.code, value.error.message);
       return schema ? schema.parse(value) : value;
-    } };
+    },
+    bytes: async path => { throw new Error('Unexpected request: ' + path); },
+    put: async path => { throw new Error('Unexpected request: ' + path); },
+  };
     const custody = new CustodyClient(api, f.config.origin, f.owner.actor.id, f.owner.keys);
     return { session, api, operations: new OperationClient(custody, new ConnectionClient(custody, new RemoteFlowStore(custody))) };
   };
@@ -233,7 +236,7 @@ test('サービスでの許可を待つ接続をやめると、操作は取り�
 
 test('相手の同意が要る譲渡は相手への依頼になり、相手が承認すると一度だけ行われる', async t => {
   const f = await flowFixture(); t.after(f.close);
-  const item = await f.resources.insert(f.owner.actor.id, 'object', 'Handoff', { size: 0, contentType: 'text/plain' });
+  const item = await f.resources.insert(f.owner.actor.id, 'service', 'Handoff', { name: 'Handoff', methods: {} });
   const asked = RequestView.parse(await f.client.api.json('/api/operations', { method: 'POST', body: { name: 'resource.transfer',
     input: { id: item.id, to: f.stranger.actor.id, version: item.version } } }));
   assert.equal(asked.to?.id, f.stranger.actor.id); assert.equal(asked.proposal?.kind, 'transfer');
@@ -261,7 +264,7 @@ test('同じIDで送った操作は一度だけ行い、違う入力でのIDの�
 
 test('HTTPで送られた変更も操作として行い、相手の同意が要るときは依頼を返す', async t => {
   const f = await flowFixture(() => jsonResponse({ ok: true })); t.after(f.close);
-  const item = await f.resources.insert(f.owner.actor.id, 'object', 'Endpoint handoff', { size: 0, contentType: 'text/plain' });
+  const item = await f.resources.insert(f.owner.actor.id, 'service', 'Endpoint handoff', { name: 'Endpoint handoff', methods: {} });
   const response = await f.app.inject({ method: 'POST', url: '/api/resources/' + item.id + '/transfer',
     headers: { authorization: 'Bearer ' + f.owner.token }, payload: { to: f.stranger.actor.id, version: item.version } });
   assert.equal(response.statusCode, 202, response.body);

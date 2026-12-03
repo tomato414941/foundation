@@ -4,7 +4,6 @@ import { setNonce } from 'get-nonce';
 import { cn } from 'cn';
 import {
   BookOpen,
-  Folder,
   History,
   House,
   Inbox,
@@ -115,7 +114,6 @@ export default function App() {
     [
       ['home', prefix, House],
       ['items', prefix + '/items', KeyRound],
-      ['storage', prefix + '/storage', Folder],
       ['principals', prefix + '/principals', Users],
       ['operations', prefix + '/operations', History],
     ],

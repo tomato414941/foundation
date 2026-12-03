@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/resource-transfer';
 import { Resource, connectionOf } from '../../../shared/contracts';
 import { transferResource } from '../../../shared/client';
-import { actionResult, api, formText } from '../api';
+import { actionResult, api, browserApi, formText } from '../api';
 import { custodyClient } from '../custody';
 import { requireKeys } from '../keys';
 import { ErrorNotice, Page, SaveBar } from '../components';
@@ -19,7 +19,7 @@ export async function clientAction({ params, request }: Route.ClientActionArgs) 
   return actionResult(async () => {
     const form = await request.formData();
     const to = formText(form, 'to');
-    const changed = await transferResource({ json: (path, options, schema) => api(path.slice(4), options, schema) },
+    const changed = await transferResource(browserApi,
       params.id, to, async () => { await requireKeys(); return custodyClient(); });
     if ('url' in changed) return redirect(changed.url);
     return redirect(`/p/${params.owner}/${params.section}`);

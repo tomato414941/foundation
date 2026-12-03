@@ -8,14 +8,17 @@ import { catalogDefinition } from './connection-methods.js';
 import { AppMaterial, accountValue, fieldConnection, fieldValues, keepsFields, openConnection } from './connections.js';
 import type { ConnectionState } from './connections.js';
 import type { ConnectionLabels } from './connections.js';
-import { openValue, resealItem, sealValues, sealedFor } from './custody.js';
-import type { SealedItemValue } from './custody.js';
+import { contentLimit, keptValue, openPieces, openValue, resealItem, sealValues, sealedFor, segmentsFor } from './custody.js';
+import type { SealedItemValue, SegmentReader, ValueSealing } from './custody.js';
 import { KeySharingItem, ProtectedRead, Reprotection } from './protocol.js';
 import type { ProtectedWrite } from './protocol.js';
-import { decode, encode } from './encryption.js';
+import { base64url, decode, encode, encryptSegment, newContentKey, segmentBytes } from './encryption.js';
 
 export interface JsonApi {
   json<T = unknown>(path: string, options?: { method?: string; body?: unknown; signal?: AbortSignal }, schema?: z.ZodType<T>): Promise<T>;
+  // The bytes at a path, and bytes put at one: a value kept apart from its item is read and put a segment at a time.
+  bytes(path: string): Promise<Uint8Array>;
+  put(path: string, body: Uint8Array): Promise<void>;
 }
 export class ClientFailure extends Error {
   constructor(readonly code: string, message: string) { super(message); }
@@ -25,8 +28,14 @@ export interface DeviceKeys { publicKey: PublicEncryptionKey; privateKey: JWK | 
 // Where a value is saved: an item there is, or a new one of the owner's.
 export interface ItemTarget { id: string; ownerId: string }
 type Saved = { content: SealedItemValue; version: number };
-// A value to save in an item: text anyone who sees the item reads, or content sealed for those who may open it.
-export type ItemValueInput = { name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: Uint8Array };
+// A value to save in an item: text anyone who sees the item reads; content to seal for those who may open it, given as
+// bytes or, when it may be large, as a blob read a segment at a time; or a hidden value of the item's last revision,
+// under the name it had there, kept as it is sealed.
+export type ItemValueInput = { name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: Uint8Array | Blob }
+  | { name: string; hidden: true; kept: string };
+const sizeOf = (bytes: Uint8Array | Blob) => bytes instanceof Blob ? bytes.size : bytes.byteLength;
+const transient = (error: unknown) => !(error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' &&
+  error.status >= 400 && error.status < 500 && error.status !== 429);
 const errorIs = (error: unknown, ...codes: Array<string | number>) => !!error && typeof error === 'object' &&
   (('code' in error && codes.includes(String(error.code))) || ('status' in error && codes.includes(Number(error.status))));
 // What holds nothing sealed uses the same transfer operation without opening this device's private key.
@@ -39,9 +48,9 @@ export async function transferResource(api: JsonApi, id: string, to: string, ope
 }
 // What is kept beside an item's sealed values: each value, a hidden one by its size, and the connection it holds or the
 // application it is.
-function itemMetadata(values: Array<ItemValueInput | { name: string; hidden: true; bytes: Uint8Array }>,
+function itemMetadata(values: Array<{ name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: number }>,
   kept: { method?: string; connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata> }): ItemMetadata {
-  return ItemData.parse({ values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: value.bytes.byteLength } : value),
+  return ItemData.parse({ values,
     ...(kept.method ? { method: kept.method } : {}),
     ...(kept.connection ? { connection: kept.connection } : {}), ...(kept.application ? { application: kept.application } : {}) });
 }
@@ -49,6 +58,10 @@ function itemMetadata(values: Array<ItemValueInput | { name: string; hidden: tru
 // everyone it lists, each by the key it has now.
 export class CustodyClient {
   constructor(readonly api: JsonApi, readonly origin: string, readonly principalId: string, readonly keys: DeviceKeys) {}
+  // Where the segments of values kept apart from their items are read.
+  get segments(): SegmentReader {
+    return { segment: (id, index) => this.api.bytes('/api/contents/' + Id.parse(id) + '/segments/' + index) };
+  }
 
   // The item as sealed, and whether it is sealed for this device's key.
   async latest(id: string): Promise<Saved & { opens: boolean }> {
@@ -63,22 +76,35 @@ export class CustodyClient {
   }
   // One hidden value of an item, opened on its own.
   value(content: SealedItemValue, name: string) {
-    return openValue(content, name, this.keys.privateKey, this.keys.publicKey);
+    return openValue(content, name, this.keys.privateKey, this.keys.publicKey, this.segments);
+  }
+  // One hidden value of an item, opened a piece at a time, for one that may be larger than fits in memory.
+  pieces(content: SealedItemValue, name: string) {
+    return openPieces(content, name, this.keys.privateKey, this.keys.publicKey, this.segments);
   }
   // The values of an item as they are saved again: shown ones as they are read, hidden ones opened.
-  async values(content: SealedItemValue): Promise<ItemValueInput[]> {
-    const values: ItemValueInput[] = [];
+  async values(content: SealedItemValue) {
+    const values: Array<{ name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: Uint8Array }> = [];
     for (const value of ItemData.parse(content.metadata).values)
       values.push(value.hidden ? { name: value.name, hidden: true, bytes: await this.value(content, value.name) } : value);
     return values;
   }
-  // The value of an item a command or a person asks for, as bytes: the one named, or the only one it has.
-  async itemValue(content: SealedItemValue, name?: string) {
+  // The value of an item a command or a person asks for: the one named, or the only one it has.
+  private chosen(content: SealedItemValue, name?: string) {
     const { values } = ItemData.parse(content.metadata);
     const value = name === undefined ? (values.length === 1 ? values[0] : undefined) : values.find(entry => entry.name === name);
     if (!value) throw new ClientFailure('value_required', 'Choose one of the values of this item: ' +
       values.map(entry => entry.name).join(', ') + '.');
+    return value;
+  }
+  async itemValue(content: SealedItemValue, name?: string) {
+    const value = this.chosen(content, name);
     return value.hidden ? { hidden: true, bytes: await this.value(content, value.name) } : { hidden: false, bytes: encode(value.text) };
+  }
+  // The same, a piece at a time, for one that may be larger than fits in memory.
+  itemPieces(content: SealedItemValue, name?: string): AsyncIterable<Uint8Array> {
+    const value = this.chosen(content, name);
+    return value.hidden ? this.pieces(content, value.name) : (async function* () { yield encode(value.text); })();
   }
   // A connection as its holder reads it to use or change it, with its method as the method now is: what was entered
   // for the method, from the item's values, or the tokens Foundation keeps for it, from its one hidden value.
@@ -111,20 +137,67 @@ export class CustodyClient {
   // Seals a connection's tokens, as the next revision of the item that holds it, for everyone who may open it now.
   async sealConnection(id: string, bytes: Uint8Array, revision: number, connection: z.infer<typeof ConnectionMetadata>) {
     const recipients = (await this.api.json('/api/resources/' + Id.parse(id) + '/recipients', {}, listOf(Recipient))).items;
-    return sealValues([{ name: connectionValue, bytes }], recipients, revision, itemMetadata([{ name: connectionValue, hidden: true, bytes }],
-      { connection }));
+    return sealValues([{ name: connectionValue, bytes }], recipients, revision,
+      itemMetadata([{ name: connectionValue, hidden: true, bytes: bytes.byteLength }], { connection }));
   }
-  // Saves an item with these values: its hidden ones are sealed one by one, its shown ones are kept as they are read.
-  // An item that holds a connection or is an application says so beside its one hidden value, and one whose values were
-  // entered for a method names the method.
+  // Saves an item with these values. A shown one is kept as it is read. A hidden one given now is sealed: the item
+  // carries such values while what it carries stays within its limit, and keeps the largest apart from it beyond that.
+  // A hidden one kept stays as it is sealed, its content key wrapped again. An item that holds a connection or is an
+  // application says so beside its one hidden value, and one whose values were entered for a method names the method.
   async saveItem(target: ItemTarget, name: string, values: ItemValueInput[], options: { previous?: Saved; method?: string;
     connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata>;
     labels?: z.infer<typeof ConnectionLabels>;
     commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
-    const metadata = itemMetadata(values, options);
-    const hidden = values.flatMap(value => value.hidden ? [{ name: value.name, bytes: value.bytes }] : []);
-    return this.write(target, name, recipients => sealValues(hidden, recipients, (options.previous?.content.revision ?? 0) + 1,
-      metadata), options);
+    const { previous } = options, sealings: ValueSealing[] = [], sizes = new Map<string, number>();
+    let carried = 0;
+    for (const value of values) {
+      if (!value.hidden || !('kept' in value)) continue;
+      const before = previous && ItemData.parse(previous.content.metadata).values.find(entry => entry.name === value.kept);
+      if (!previous || !before?.hidden) throw new ClientFailure('value_required', 'Enter the value named ' + value.name + '.');
+      if (!await sealedFor(previous.content, this.keys.publicKey)) throw new ClientFailure('not_sealed_for_key',
+        'This item is not sealed for the current key of this identity yet. Enter its hidden values again.');
+      const held = await keptValue(previous.content, value.kept, this.keys);
+      sealings.push({ name: value.name, ...held });
+      sizes.set(value.name, before.bytes);
+      if ('ciphertext' in held.sealed) carried += before.bytes;
+    }
+    const given = values.flatMap(value => value.hidden && 'bytes' in value ? [value] : [])
+      .sort((a, b) => sizeOf(b.bytes) - sizeOf(a.bytes));
+    let rest = given.reduce((total, value) => total + sizeOf(value.bytes), 0);
+    for (const value of given) {
+      const size = sizeOf(value.bytes);
+      sizes.set(value.name, size);
+      if (carried + rest > contentLimit) sealings.push({ name: value.name, ...await this.keepApart(value.bytes) });
+      else {
+        sealings.push({ name: value.name, bytes: value.bytes instanceof Blob ? new Uint8Array(await value.bytes.arrayBuffer()) : value.bytes });
+        carried += size;
+      }
+      rest -= size;
+    }
+    const metadata = itemMetadata(values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: sizes.get(value.name)! } : value),
+      options);
+    return this.write(target, name, recipients => sealValues(sealings, recipients, (previous?.content.revision ?? 0) + 1, metadata),
+      options);
+  }
+  // Keeps content too large for its item apart from it: encrypted here a segment at a time, under a content key of its
+  // own, and put in order for the item to name. A segment whose put fails on the way is put again.
+  private async keepApart(source: Uint8Array | Blob) {
+    const size = sizeOf(source), segments = segmentsFor(size), key = await newContentKey(), iv = crypto.getRandomValues(new Uint8Array(12));
+    const { id } = await this.api.json('/api/contents', { method: 'POST', body: {} }, z.object({ id: Id }));
+    for (let index = 0; index < segments; index++) {
+      const start = index * segmentBytes, end = Math.min(size, start + segmentBytes);
+      const plain = source instanceof Blob ? new Uint8Array(await source.slice(start, end).arrayBuffer()) : source.subarray(start, end);
+      const segment = await encryptSegment(key, iv, index, index === segments - 1, plain);
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await this.api.put('/api/contents/' + id + '/segments/' + index, segment);
+          break;
+        } catch (error) {
+          if (attempt >= 3 || !transient(error)) throw error;
+        }
+      }
+    }
+    return { key, sealed: { iv: base64url(iv), content: { id, segments } } };
   }
   // Saves the item that holds a connection: its tokens are the item's one hidden value.
   saveConnection(target: ItemTarget, name: string, bytes: Uint8Array, connection: z.infer<typeof ConnectionMetadata>,
@@ -140,8 +213,9 @@ export class CustodyClient {
     if (previous && keepsFields(state.method) && ItemData.parse(previous.content.metadata).method &&
       await sealedFor(previous.content, this.keys.publicKey)) {
       const fields = state.method.config.fields;
-      for (const value of await this.values(previous.content))
-        if (value.name !== accountValue && !fields.some(field => field.name === value.name)) values.push(value);
+      for (const value of ItemData.parse(previous.content.metadata).values)
+        if (value.name !== accountValue && !fields.some(field => field.name === value.name))
+          values.push(value.hidden ? { name: value.name, hidden: true, kept: value.name } : value);
     }
     return this.saveItem(target, name, values, { ...options, method: state.methodId });
   }

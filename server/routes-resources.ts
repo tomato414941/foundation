@@ -7,7 +7,7 @@ import { serviceMethod } from './resources.js';
 import * as C from '../shared/contracts.js';
 
 export async function routesResources(app: ApiApp, context: Context) {
-  const { resources, authorization, catalog, objects } = context;
+  const { resources, authorization, catalog } = context;
   app.get('/api/catalog', { schema: { response: { 200: C.listOf(C.CatalogEntry) } } }, async (request) => ({
     items: await catalog.list(actor(request)),
     next: null,
@@ -140,17 +140,4 @@ export async function routesResources(app: ApiApp, context: Context) {
       }
     },
   );
-  app.addContentTypeParser(
-    'application/octet-stream',
-    { parseAs: 'buffer', bodyLimit: 25 * 1024 * 1024 },
-    (_request, body, done) => done(null, body),
-  );
-  app.get('/api/resources/:id/content', { schema: { params: C.IdParams } }, async (request, reply) => {
-    const row = await resources.get(request.params.id),
-      bytes = await objects.content(actor(request), row);
-    return reply
-      .header('content-type', 'application/octet-stream')
-      .header('content-disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(row.name))
-      .send(Buffer.from(bytes));
-  });
 }

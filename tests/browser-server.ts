@@ -1,5 +1,5 @@
 import { fixture } from './support.js';
-import { MemoryObjects } from './fakes.js';
+import { MemoryBucket } from './fakes.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { Worker } from '../server/worker.js';
@@ -18,7 +18,7 @@ const context = await createContext(
   {
     db: fixtureData.db,
     mailer: fixtureData.mailer,
-    storage: new MemoryObjects(),
+    storage: new MemoryBucket(),
   },
 );
 const app = await buildApp(context);

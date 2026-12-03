@@ -11,8 +11,8 @@ test('委任先は持ち主の物を使い、変え、名前を変えられる�
   t.after(f.close);
   const owner = await f.person('Owner'), ai = await f.person('Agent'), friend = await f.person('Friend');
   await f.relations.draw(owner.actor, { subjectId: ai.actor.id, relation: 'delegate', objectId: owner.actor.id });
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
-  const other = await f.resources.insert(owner.actor.id, 'object', 'notes.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
+  const other = await f.resources.insert(owner.actor.id, 'service', 'notes.txt', { name: 'notes.txt', methods: {} });
   assert.equal(await f.authorization.holds(ai.actor.id, file, 'use'), true);
   assert.equal(await f.authorization.holds(ai.actor.id, file, 'update'), true);
   assert.equal(await f.authorization.holds(ai.actor.id, file, 'share'), false);
@@ -163,12 +163,12 @@ test('持ち主を所有者の線として一覧し、その線は作ったと�
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner');
   const team = await f.principals.create('Team', null, owner.actor.id), bot = await f.principals.create('Bot', null, owner.actor.id);
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const owned = (id: string, name: string, objectType = 'principal') =>
     ({ subjectId: owner.actor.id, subjectName: 'Owner', relation: 'owner', objectId: id, objectName: name, objectType });
   assert.deepEqual(await listed(app, owner, 'subject=' + owner.actor.id),
-    [owned(team.id, 'Team'), owned(bot.id, 'Bot'), owned(file.id, 'report.txt', 'object')]);
-  assert.deepEqual(await listed(app, owner, 'object=' + file.id), [owned(file.id, 'report.txt', 'object')]);
+    [owned(team.id, 'Team'), owned(bot.id, 'Bot'), owned(file.id, 'report.txt', 'service')]);
+  assert.deepEqual(await listed(app, owner, 'object=' + file.id), [owned(file.id, 'report.txt', 'service')]);
   const erased = await app.inject({ method: 'DELETE', url: '/api/relations', headers: { authorization: 'Bearer ' + owner.token },
     payload: { subjectId: owner.actor.id, relation: 'owner', objectId: bot.id } });
   assert.equal(erased.statusCode, 400, erased.body);
@@ -186,13 +186,13 @@ test('線の一覧を、関係の種類と対象の種類で絞り込む', async
   const owner = await f.person('Owner'), ai = await f.person('Agent'), friend = await f.person('Friend');
   await f.relations.draw(owner.actor, { subjectId: ai.actor.id, relation: 'delegate', objectId: owner.actor.id });
   const team = await f.principals.create('Team', null, owner.actor.id);
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   await f.relations.draw(owner.actor, { subjectId: friend.actor.id, relation: 'reader', objectId: file.id });
   assert.deepEqual(await listed(app, owner, `object=${owner.actor.id}&relation=delegate`), [{ subjectId: ai.actor.id,
     subjectName: 'Agent', relation: 'delegate', objectId: owner.actor.id, objectName: 'Owner', objectType: 'principal' }]);
   assert.deepEqual((await listed(app, owner, `subject=${owner.actor.id}&relation=owner&objectType=principal`))
     .map((line: { objectId: string }) => line.objectId), [team.id]);
-  assert.deepEqual((await listed(app, owner, `subject=${owner.actor.id}&objectType=object`))
+  assert.deepEqual((await listed(app, owner, `subject=${owner.actor.id}&objectType=service`))
     .map((line: { objectId: string }) => line.objectId), [file.id]);
   assert.deepEqual((await listed(app, owner, `object=${file.id}&relation=reader`))
     .map((line: { subjectId: string }) => line.subjectId), [friend.actor.id]);
@@ -207,8 +207,8 @@ test('共有を任されただけの人には、読めないものの所有者�
   const owner = await f.person('Owner'), helper = await f.person('Helper'), friend = await f.person('Friend');
   await f.relations.draw(owner.actor, { subjectId: helper.actor.id, relation: 'sharer', objectId: owner.actor.id });
   const team = await f.principals.create('Team', null, owner.actor.id);
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
-  const shared = await f.resources.insert(friend.actor.id, 'object', 'shared.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
+  const shared = await f.resources.insert(friend.actor.id, 'service', 'shared.txt', { name: 'shared.txt', methods: {} });
   await f.relations.draw(friend.actor, { subjectId: owner.actor.id, relation: 'reader', objectId: shared.id });
   const objects = async (who: { token: string }) =>
     (await listed(app, who, 'subject=' + owner.actor.id)).map((line: { objectId: string }) => line.objectId);
@@ -231,7 +231,7 @@ test('持ち主を移すと、受け取る側でも作れる人ならその場�
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), other = await f.person('Other');
   const team = await f.principals.create('Team', null, owner.actor.id), bot = await f.principals.create('Bot', null, owner.actor.id);
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const moved = await call(owner, '/api/resources/' + file.id + '/transfer', { to: team.id, version: file.version });
   assert.equal(moved.statusCode, 200, moved.body);
   assert.equal(moved.json().ownerId, team.id);
@@ -256,7 +256,7 @@ test('承認までに頼んだ人が譲る権限を失っていると、承認�
   const f = await fixture(), { app, call } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), helper = await f.person('Helper'), other = await f.person('Other');
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const role = { subjectId: helper.actor.id, relation: 'transferrer', objectId: file.id };
   await f.relations.draw(owner.actor, role);
   const asked = await call(helper, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: file.version });
@@ -273,7 +273,7 @@ test('開始した鍵が取り消されると、その権限による所有者�
   const f = await fixture(), { app, call } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), other = await f.person('Other');
-  const file = await f.resources.insert(owner.actor.id, 'object', 'report.txt', { size: 0, contentType: 'text/plain' });
+  const file = await f.resources.insert(owner.actor.id, 'service', 'report.txt', { name: 'report.txt', methods: {} });
   const second = await f.authentication.issueKey(owner.actor.id, 'Second key');
   const asked = await call(second, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: file.version });
   assert.equal(asked.statusCode, 202, asked.body);

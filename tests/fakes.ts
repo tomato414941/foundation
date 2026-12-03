@@ -1,20 +1,17 @@
-import type { ObjectStore } from '../server/objects.js';
+import type { Bucket } from '../server/contents.js';
 
-export class MemoryObjects implements ObjectStore {
+export class MemoryBucket implements Bucket {
   readonly enabled = true;
   objects = new Map<string, Uint8Array>();
-  async put(id: string, body: Uint8Array) {
-    this.objects.set(id, body.slice());
+  async put(key: string, body: Uint8Array) {
+    this.objects.set(key, body.slice());
   }
-  async get(id: string) {
-    const value = this.objects.get(id);
+  async get(key: string) {
+    const value = this.objects.get(key);
     if (!value) throw new Error('Missing object');
     return value.slice();
   }
-  async remove(id: string) {
-    this.objects.delete(id);
-  }
-  async link(id: string, _name: string, seconds: number) {
-    return 'https://files.example/' + id + '?expires=' + seconds;
+  async remove(keys: string[]) {
+    for (const key of keys) this.objects.delete(key);
   }
 }

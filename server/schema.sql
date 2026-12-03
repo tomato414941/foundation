@@ -53,10 +53,9 @@ CREATE TABLE resources (
   owner_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
   -- When it came to its owner, kept by stamp_owned_at.
   owned_at timestamptz NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('item','service','method','object')),
+  kind text NOT NULL CHECK (kind IN ('item','service','method')),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
   data jsonb NOT NULL,
-  private_data text,
   version integer NOT NULL DEFAULT 1,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -89,11 +88,29 @@ CREATE UNIQUE INDEX relations_on_resource ON relations(resource_id, relation, su
 CREATE INDEX relations_subject ON relations(subject_id, relation);
 CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data ? 'application'))
   WHERE NOT (data ? 'connection' OR data ? 'method');
-CREATE TABLE object_blobs (
+-- What a hidden value kept apart from its item holds: segments a device encrypted and put in order. It belongs to whoever
+-- put it until a save of theirs names it, then to that item; once no value keeps it, it is released and removed.
+CREATE TABLE value_contents (
   id uuid PRIMARY KEY,
+  creator_id uuid NOT NULL,
   resource_id uuid REFERENCES resources(id) ON DELETE SET NULL,
+  segments integer NOT NULL DEFAULT 0 CHECK (segments >= 0),
+  last_bytes integer NOT NULL DEFAULT 0 CHECK (last_bytes >= 0),
+  released_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX value_contents_resource ON value_contents(resource_id) WHERE resource_id IS NOT NULL;
+CREATE INDEX value_contents_unkept ON value_contents(created_at) WHERE resource_id IS NULL;
+-- A content is released however its value stops keeping it: saved without it, or deleted with its item.
+CREATE FUNCTION release_content() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.resource_id IS NOT NULL AND NEW.resource_id IS NULL THEN
+    NEW.released_at := now();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER value_contents_released BEFORE UPDATE ON value_contents
+  FOR EACH ROW EXECUTE FUNCTION release_content();
 CREATE TABLE resource_references (
   resource_id uuid NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
   referenced_id uuid NOT NULL REFERENCES resources(id) ON DELETE RESTRICT,

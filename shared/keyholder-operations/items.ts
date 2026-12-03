@@ -11,17 +11,24 @@ export function itemOperation(client: KeyholderClient): KeyholderOperation {
     const destination = ItemSave.parse(plan.input);
     const previous = destination.resourceId ? await client.custody.latest(destination.resourceId) : undefined;
     if (previous && previous.version !== destination.version) throw new Error('This item changed. Reload it before saving.');
-    // A value that is not given keeps what it held, when this device can open it.
-    const held = previous?.opens ? await client.custody.values(previous.content) : [];
-    const values = destination.values.map(({ name, hidden }): ItemValueInput => {
-      const given = material.values?.find(entry => entry.name === name)?.value;
-      const before = held.find(entry => entry.name === name);
-      const value = given ?? (before?.hidden ? before.bytes : before?.text);
+    // A value that is not given keeps what it held: a hidden one stays as it is sealed, when this device can open it,
+    // and one shown now that was hidden is opened here.
+    const held = previous ? ItemData.parse(previous.content.metadata).values : [];
+    const values: ItemValueInput[] = [];
+    for (const { name, hidden } of destination.values) {
+      const given = material.values?.find(entry => entry.name === name)?.value, before = held.find(entry => entry.name === name);
+      if (given === undefined && !before) throw new Error('Enter the value named ' + name + '.');
+      if (hidden) {
+        values.push(given === undefined ? before!.hidden ? { name, hidden, kept: name } : { name, hidden, bytes: encode(before!.text) }
+          : { name, hidden, bytes: typeof given === 'string' ? encode(given) : given });
+        continue;
+      }
+      const value = given ?? (before!.hidden ? previous!.opens ? await client.custody.value(previous!.content, name) : undefined : before!.text);
       if (value === undefined) throw new Error('Enter the value named ' + name + '.');
-      if (hidden) return { name, hidden, bytes: typeof value === 'string' ? encode(value) : value };
-      try { return { name, hidden, text: typeof value === 'string' ? value : text(value) }; }
+      if (value instanceof Blob) throw new Error('Show only a value that is text: ' + name + '.');
+      try { values.push({ name, hidden, text: typeof value === 'string' ? value : text(value) }); }
       catch { throw new Error('Show only a value that is text: ' + name + '.'); }
-    });
+    }
     // The method an item's values are used with stays with it.
     const method = previous ? ItemData.parse(previous.content.metadata).method : undefined;
     const resource = await client.custody.saveItem({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId },

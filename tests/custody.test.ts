@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openExportLine, openValue, resealItem, sealValues, sealedFor } from '../shared/custody.js';
-import { decode, encode, newIdentityKeys, publicPart, thumbprint } from '../shared/encryption.js';
+import { base64url, decode, encode, encryptSegment, newContentKey, newIdentityKeys, publicPart, segmentBytes, thumbprint } from '../shared/encryption.js';
 import { CustodyClient } from '../shared/client.js';
 import type { JsonApi } from '../shared/client.js';
 import type { JsonValue } from '../shared/contracts.js';
@@ -36,6 +36,9 @@ test('アイテムの隠した値を名前ごとに包み、名指した値だ�
   assert.equal(await sealedFor(item, reader.publicKey), false);
   const shared = await resealItem(item, owner, [owner, reader], 2);
   assert.deepEqual([shared.revision, shared.metadata], [2, metadata]);
+  // Sealing again for others wraps each value's key for them, and leaves what it encrypts as it was.
+  assert.deepEqual(shared.values.map(({ sealed: { recipients: _recipients, ...content } }) => content),
+    item.values.map(({ sealed: { recipients: _recipients, ...content } }) => content));
   assert.equal(decode(await openValue(shared, 'password', reader.privateKey, reader.publicKey)), 'secret');
   await assert.rejects(openValue(shared, 'password', stranger.privateKey, stranger.publicKey));
   await assert.rejects(sealValues([{ name: 'a', bytes: new Uint8Array(600_000) }, { name: 'b', bytes: new Uint8Array(400_001) }], [owner], 1, {}));
@@ -46,21 +49,34 @@ test('書き出しの行のうち、端末の鍵で開ける値を開いて中�
   const opened = await sealValues([{ name: 'application', bytes: encode('値-1') }], [owner], 1, {}),
     kept = await sealValues([{ name: 'connection', bytes: encode('other') }], [stranger], 1, {});
   const values = await sealValues([{ name: 'value', bytes: encode('値-2') }], [owner], 1, {});
+  // A value kept apart from its item, in two segments whose sizes are not multiples of three.
+  const large = new Uint8Array(segmentBytes + 5).map((_, index) => index % 251), key = await newContentKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12)), segments = [await encryptSegment(key, iv, 0, false, large.subarray(0, segmentBytes)),
+    await encryptSegment(key, iv, 1, true, large.subarray(segmentBytes))];
+  const apart = await sealValues([{ name: 'file', key, sealed: { iv: base64url(iv), content: { id: crypto.randomUUID(), segments: 2 } } }],
+    [owner], 1, {});
+  const reader = { segment: async (_id: string, index: number) => segments[index]! };
+  const read = async (line: string) => {
+    const result = await openExportLine(line, owner, reader);
+    let text = '';
+    for await (const piece of result.pieces) text += piece;
+    return { line: text, ...(result.sealed ? { sealed: result.sealed } : {}) };
+  };
   const header = JSON.stringify({ format: 'foundation', version: 5 }),
     relations = JSON.stringify({ type: 'relations', items: [] }),
-    file = JSON.stringify({ type: 'resource', resource: { id: 'file', kind: 'object' }, content: 'AQI=' });
-  assert.deepEqual(await Promise.all([header, relations, file].map(line => openExportLine(line, owner))),
-    [header, relations, file].map(line => ({ line })));
-  const app = await openExportLine(JSON.stringify({ type: 'resource', resource: { id: 'app', kind: 'item' }, custody: opened }), owner);
+    request = JSON.stringify({ type: 'request', request: { id: 'request' } });
+  assert.deepEqual(await Promise.all([header, relations, request].map(read)), [header, relations, request].map(line => ({ line })));
+  const app = await read(JSON.stringify({ type: 'resource', resource: { id: 'app', kind: 'item' }, custody: opened }));
   assert.deepEqual(JSON.parse(app.line), { type: 'resource', resource: { id: 'app', kind: 'item' },
     values: [{ name: 'application', content: Buffer.from('値-1').toString('base64') }] });
   assert.equal(app.sealed, undefined);
-  const item = await openExportLine(JSON.stringify({ type: 'resource', resource: { id: 'item', kind: 'item' }, custody: values }), owner);
+  const item = await read(JSON.stringify({ type: 'resource', resource: { id: 'item', kind: 'item' }, custody: values }));
   assert.deepEqual(JSON.parse(item.line), { type: 'resource', resource: { id: 'item', kind: 'item' },
     values: [{ name: 'value', content: Buffer.from('値-2').toString('base64') }] });
-  assert.equal(item.sealed, undefined);
+  const file = await read(JSON.stringify({ type: 'resource', resource: { id: 'file', kind: 'item' }, custody: apart }));
+  assert.deepEqual(Buffer.from(JSON.parse(file.line).values[0].content, 'base64'), Buffer.from(large));
   const sealedLine = JSON.stringify({ type: 'resource', resource: { id: 'connection', kind: 'item' }, custody: kept });
-  assert.deepEqual(await openExportLine(sealedLine, owner), { line: sealedLine, sealed: 'connection' });
+  assert.deepEqual(await read(sealedLine), { line: sealedLine, sealed: 'connection' });
 });
 
 test('包んだ相手を、それぞれの公開鍵の指紋で名指す', async () => {
@@ -88,7 +104,10 @@ test('本番が答えに項目を足しても、端末は使う項目だけを�
   const api: JsonApi = { async json(_path, _options, schema) {
     const value = { version: 3, addedLater: true, content: { ...content, addedLater: { nested: 1 } } };
     return (schema ? schema.parse(value) : value) as never;
-  } };
+  },
+    bytes: async path => { throw new Error('Unexpected request: ' + path); },
+    put: async path => { throw new Error('Unexpected request: ' + path); },
+  };
   const client = new CustodyClient(api, 'https://foundation.test', crypto.randomUUID(), owner);
   assert.equal(decode((await client.itemValue((await client.read(crypto.randomUUID())).content)).bytes), 'value');
 });

@@ -41,6 +41,16 @@ export async function flowFixture(respond: (request: OutboundRequest) => Outboun
     const value = result.statusCode === 204 ? null : result.json();
     if (result.statusCode >= 400) throw new DomainError(result.statusCode, value.error.code, value.error.message);
     return schema ? schema.parse(value) : value as T;
+  },
+  async bytes(path: string) {
+    const result = await app.inject({ url: path, ...(remoteAddress ? { remoteAddress } : {}), headers: { authorization: 'Bearer ' + token } });
+    if (result.statusCode >= 400) throw new DomainError(result.statusCode, result.json().error.code, result.json().error.message);
+    return new Uint8Array(result.rawPayload);
+  },
+  async put(path: string, body: Uint8Array) {
+    const result = await app.inject({ method: 'PUT', url: path, ...(remoteAddress ? { remoteAddress } : {}), payload: Buffer.from(body),
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/octet-stream' } });
+    if (result.statusCode >= 400) throw new DomainError(result.statusCode, result.json().error.code, result.json().error.message);
   } });
   const client = new CustodyClient(api(f.owner.token), f.config.origin, f.owner.actor.id, f.owner.keys);
   const flows = new Map<string, ConnectionFlow>();

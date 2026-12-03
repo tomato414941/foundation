@@ -8,6 +8,9 @@ import { migrateUploadHistory } from './migrations/020-upload-history.js';
 import { migrateOneKind } from './migrations/021-one-kind.js';
 import { migrateNames } from './migrations/022-names.js';
 import { migrateEnteredValues } from './migrations/023-entered-values.js';
+import { migrateValuesKeptApart } from './migrations/024-values-kept-apart.js';
+import { Authorization } from './authorization.js';
+import type { Bucket } from './contents.js';
 import type { PoolClient, QueryResultRow } from 'pg';
 
 export type Queryable = Pick<pg.Pool, 'query'>;
@@ -19,7 +22,9 @@ const SqlMigrations = ['012-ssh-records', '013-no-key-rotations', '014-server-de
 // Migrations that read what the vault keeps encrypted, applied after those above, in order.
 const VaultMigrations = [['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
   ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
-  ['023-entered-values', migrateEnteredValues]] as const;
+  ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart]] as const;
+// What a migration reaches beyond the database: the bucket stored content is kept in, and who may do what.
+export interface MigrationServices { bucket: Bucket; authorization: Authorization }
 const RequiredMigrations = [SchemaMigration, ...SqlMigrations, ...VaultMigrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;
@@ -34,7 +39,9 @@ export class Database {
       options: `-c statement_timeout=30000${options.schema ? ' -c search_path=' + options.schema : ''}`,
     });
   }
-  async migrate(config: Configuration) {
+  // A migration may leave what is outside the database to be done once its change is made, as removing what it replaced.
+  async migrate(config: Configuration, bucket: Bucket) {
+    const services: MigrationServices = { bucket, authorization: new Authorization(this) }, afterwards: Array<() => Promise<void>> = [];
     await this.transaction(async (client) => {
       await client.query('SELECT pg_advisory_xact_lock(736023741)');
       const installed = await this.one<{ principals: string | null; migrations: string | null }>(
@@ -52,10 +59,12 @@ export class Database {
         }
       for (const [name, migrate] of VaultMigrations)
         if (!await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [name], client)) {
-          await migrate(client, await Vault.open(client, config));
+          const then = await migrate(client, await Vault.open(client, config), services);
+          if (then) afterwards.push(then);
           await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
         }
     });
+    for (const then of afterwards) await then();
   }
   async assertReady() {
     const installed = await this.one<{ migrations: string | null }>("SELECT to_regclass('schema_migrations') AS migrations");

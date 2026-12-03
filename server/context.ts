@@ -11,8 +11,8 @@ import type { Mailer } from './mail.js';
 import { Resources } from './resources.js';
 import { Catalog } from './catalog.js';
 import { KeySharing } from './key-sharing.js';
-import { Objects, S3Objects } from './objects.js';
-import type { ObjectStore } from './objects.js';
+import { Contents, S3Bucket } from './contents.js';
+import type { Bucket } from './contents.js';
 import { Integrations } from './integrations.js';
 import { Requests } from './requests.js';
 import { Devices } from './devices.js';
@@ -26,11 +26,11 @@ import { Operations } from './operations.js';
 export interface Dependencies {
   db?: Database;
   mailer?: Mailer;
-  storage?: ObjectStore;
+  storage?: Bucket;
 }
 export async function createContext(config: Configuration, deps: Dependencies = {}, options: { migrate?: boolean } = {}) {
-  const db = deps.db ?? new Database(config.DATABASE_URL);
-  if (options.migrate) await db.migrate(config);
+  const db = deps.db ?? new Database(config.DATABASE_URL), bucket = deps.storage ?? new S3Bucket(config);
+  if (options.migrate) await db.migrate(config, bucket);
   else await db.assertReady();
   const vault = await Vault.initialize(db, config),
     authorization = new Authorization(db),
@@ -42,15 +42,15 @@ export async function createContext(config: Configuration, deps: Dependencies = 
   const authentication = new Authentication(db, principals, authorization, audit, mailer, config),
     keyResets = new KeyResets(db, authorization, audit, config);
   const catalog = await Catalog.load(resources, config);
-  const custody = new Custody(resources, relations),
+  const contents = new Contents(resources, bucket, config.FOUNDATION_INCLUDED_STORAGE_BYTES);
+  const custody = new Custody(resources, relations, contents),
     connectionOperations = new ConnectionOperations(custody),
     oauthRelays = new OAuthRelays(resources, custody, config.origin, () => operations);
   principals.keySharing = new KeySharing(custody);
-  const objects = new Objects(resources, deps.storage ?? new S3Objects(config), config.FOUNDATION_INCLUDED_STORAGE_BYTES);
   const devices = new Devices(db, authorization, audit, config.origin);
   const integrations = new Integrations(db, authorization, config.origin);
   const definitions = builtinDefinitions({ authorization, principals, relations, resources, catalog,
-    objects, integrations, custody });
+    integrations, custody });
   // Each side of a change that needs another's agreement reaches the other: an operation asks through a request, and an
   // approved request makes its operation.
   let requests: Requests;
@@ -69,7 +69,7 @@ export async function createContext(config: Configuration, deps: Dependencies = 
     keyResets,
     resources,
     catalog,
-    objects,
+    contents,
     integrations,
     requests,
     definitions,

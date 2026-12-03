@@ -7,8 +7,8 @@ import type { ConnectionBroker } from './connections.js';
 import { DomainError } from '../server/errors.js';
 
 export class HttpBroker {
-  readonly api: JsonApi;
-  constructor(api: JsonApi) {
+  readonly api: Pick<JsonApi, 'json'>;
+  constructor(api: Pick<JsonApi, 'json'>) {
     this.api = { async json<T>(path: string, options = {}, schema?: z.ZodType<T>): Promise<T> {
       try { return await api.json(path, options, schema); }
       catch (error) {

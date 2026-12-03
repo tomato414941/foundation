@@ -53,7 +53,7 @@ const summaries: Record<string, string> = {
   'POST /api/account/merge/:id': 'Merge the proven account into this one',
 
   'GET /api/principals/:id/resources':
-    'List the resources a principal holds, which are its items and objects; narrow with kind, with query, a part of the name, and with holding=connection for the items that hold connections',
+    'List the resources a principal holds; narrow with kind, with query, a part of the name, and with holding=connection for the items that hold connections',
   'POST /api/principals/:id/resources': 'Create a resource for a principal',
   'GET /api/resources/shared': 'List the resources others hold and let you read',
   'GET /api/resources/:id': 'Show one resource, without its hidden values',
@@ -64,10 +64,9 @@ const summaries: Record<string, string> = {
   'GET /api/resources/:id/recipients': 'Whom a sealed resource is sealed for',
   'GET /api/resources/:id/custody': 'The sealed values of an item',
   'PUT /api/resources/:id/custody': 'Save the sealed values of an item',
-  'POST /api/principals/:id/objects': 'Save a file as an object',
-  'GET /api/resources/:id/content': "Download an object's content",
-  'PUT /api/resources/:id/content': "Replace an object's content",
-  'POST /api/resources/:id/link': 'Create a link to an object',
+  'POST /api/contents': 'Start the content of a value too large for its item to carry, kept apart from it',
+  'PUT /api/contents/:id/segments/:index': 'Put the next encrypted segment of a content, in order',
+  'GET /api/contents/:id/segments/:index': 'Read an encrypted segment of a value kept apart from its item',
 
   'GET /api/catalog': 'List the services Foundation connects',
   'GET /api/connection-methods': 'List the ways services are connected, with the outputs each gives',

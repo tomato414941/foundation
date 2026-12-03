@@ -48,7 +48,10 @@ async function setup(respond: (request: OutboundRequest) => Promise<OutboundResp
     if (!id) throw new Error('Unexpected request: ' + path);
     const value = { items: await f.custody.recipients(await f.resources.get(id)), next: null };
     return (schema ? schema.parse(value) : value) as never;
-  } };
+  },
+    bytes: async path => { throw new Error('Unexpected request: ' + path); },
+    put: async path => { throw new Error('Unexpected request: ' + path); },
+  };
   const device = new CustodyClient(api, f.config.origin, f.delegate.actor.id, f.delegate.keys);
   const requests: OutboundRequest[] = [];
   const transport: Transport = { async send(request) { requests.push(request); return respond(request); } };

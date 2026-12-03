@@ -7,8 +7,6 @@ import { Accounts } from '../server/accounts.js';
 import { hash } from '../shared/digest.js';
 import { openValue, resealItem } from '../shared/custody.js';
 import { decode } from '../shared/encryption.js';
-import { ObjectResource } from '../shared/contracts.js';
-import { MemoryObjects } from './fakes.js';
 
 test('空のDBでは起動せず、移行コマンドで準備したDBで起動し、移行し直してもアカウントを保つ', async t => {
   const f = await fixture(); t.after(f.close);
@@ -27,7 +25,7 @@ test('空のDBでは起動せず、移行コマンドで準備したDBで起動�
 test('Foundationの移行で準備していない使用中のDBは移行を断る', async t => {
   const f = await fixture(); t.after(f.close);
   await f.db.pool.query('DROP TABLE schema_migrations');
-  await assert.rejects(f.db.migrate(f.config), /not prepared by Foundation migrations/);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /not prepared by Foundation migrations/);
 });
 
 test('移行で過去の依頼と実行結果を保ち、確認待ちの単独依頼は元のリンクで承認する', async t => {
@@ -62,10 +60,10 @@ test('移行で過去の依頼と実行結果を保ち、確認待ちの単独�
     [id, archived, position, to, await f.vault.encrypt(snapshot, 'operation:' + id)]);
     made.push({ id, result });
   }
-  await assert.rejects(f.db.migrate(f.config), /outstanding multi-operation request/);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /outstanding multi-operation request/);
   await f.db.pool.query("UPDATE requests SET expires_at=now()-interval '1 second' WHERE id=$1", [unfinished]);
-  await f.db.migrate(f.config);
-  await f.db.migrate(f.config);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
   const c = await createContext(f.config, { db: f.db });
   const history = (await c.requests.list(sender.actor)).items;
   assert.equal(history.length, 5);
@@ -115,8 +113,8 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
     await f.vault.encrypt({ creatorActor: sender.actor, submission: null, operation: { name: 'variable.save',
       input: { ownerId: owner.actor.id, name: 'Asked value', value: '' },
       inputs: [{ pointer: '/value', label: 'Token', secret: true, multiline: false }] } }, 'request:' + asked)]);
-  await f.db.migrate(f.config);
-  await f.db.migrate(f.config);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
   const c = await createContext(f.config, { db: f.db });
   const one = [{ name: 'value', hidden: true }], row = await c.resources.get(kept.id);
   assert.deepEqual((await c.resources.view(owner.actor, row)).data, { values: [{ ...one[0], bytes: 10 }] });
@@ -195,8 +193,8 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   ] as const)
     await f.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record) VALUES($1,$2,$2,$3,'succeeded',$4)`,
       [id, owner.actor.id, name, await f.vault.encrypt(record(result), 'operation:' + id)]);
-  await f.db.migrate(f.config);
-  await f.db.migrate(f.config);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
   const c = await createContext(f.config, { db: f.db });
   const tokens = [{ name: 'connection', hidden: true, bytes: 12 }];
   const view = await c.resources.view(owner.actor, await c.resources.get(first.id));
@@ -249,8 +247,8 @@ test('移行のあと、サービスに届くアイテムは同じ名前を持�
     application: { methodId: 'provider:oauth', clientId: 'client-1', generation: randomUUID() } };
   await f.resources.insert(owner.actor.id, 'item', 'Client', plain);
   await f.resources.insert(owner.actor.id, 'item', 'Client', application);
-  await f.db.migrate(f.config);
-  await f.db.migrate(f.config);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
   const entered = { values: [{ name: 'token', hidden: true, bytes: 0 }], method: 'openai:api_key' };
   await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
   await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
@@ -268,7 +266,7 @@ test('入力した値を1つの文書として持つアイテムや、それを�
     outputs: ['OPENAI_API_KEY'] } };
   await f.db.pool.query("DELETE FROM schema_migrations WHERE name='023-entered-values'");
   const kept = await f.resources.insert(owner.actor.id, 'item', 'OpenAI', document);
-  await assert.rejects(f.db.migrate(f.config), /1 items still keep/);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /1 items still keep/);
   assert.equal(await applied(), false);
   // A device of its holder keeps it as values. A transfer waiting for its answer still carries the document.
   await f.db.pool.query('UPDATE resources SET data=$2 WHERE id=$1', [kept.id,
@@ -279,47 +277,59 @@ test('入力した値を1つの文書として持つアイテムや、それを�
     VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`, [id, owner.actor.id, receiver.actor.id,
     await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id),
     { kind: 'transfer', itemId: kept.id, to: receiver.actor.id }]);
-  await assert.rejects(f.db.migrate(f.config), new RegExp('request ' + id));
+  await assert.rejects(f.db.migrate(f.config, f.bucket), new RegExp('request ' + id));
   assert.equal(await applied(), false);
   await f.db.pool.query("UPDATE requests SET state='withdrawn' WHERE id=$1", [id]);
-  await f.db.migrate(f.config);
+  await f.db.migrate(f.config, f.bucket);
   assert.equal(await applied(), true);
 });
 
-test('移行で過去のファイル保存の結果を保ち、確認待ちのファイルも承認して保存できる', async t => {
+test('移行でサーバーが読める形で置いていたファイルを、開ける人だけが開ける値のアイテムにし、読める写しを消す', async t => {
   const f = await fixture(); t.after(f.close);
-  const storage = new MemoryObjects();
-  const c = await createContext(f.config, { db: f.db, mailer: f.mailer, storage });
-  const sender = await f.person('Sender'), owner = await f.person('File owner');
-  const id = randomUUID(), requestId = randomUUID(), bytes = Buffer.from('kept content');
-  const input = { ownerId: owner.actor.id, name: 'kept.txt', contentType: 'text/plain' };
-  const operation = { name: 'object.create', input: { ...input, bytes: bytes.toString('base64url') }, inputs: [] };
-  const row = await c.objects.upload(owner.actor, input.ownerId, input.name, bytes, input.contentType);
-  const result = await c.resources.view(owner.actor, row);
-  const pending = await c.requests.create(sender.actor, { to: owner.actor.id,
-    operation: { ...operation, input: { ...operation.input, name: 'pending.txt' } } });
+  const owner = await f.person('File owner'), friend = await f.person('Friend'), small = Buffer.from('kept content');
+  const large = Buffer.alloc(1_500_000, 7);
+  await f.keep(owner.actor, owner.actor.id, 'memo.md', 'an item that has the name already');
+  // The database as it was: files kept readable in the bucket, under the keys their resources name.
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='024-values-kept-apart';
+    DROP TABLE value_contents; DROP FUNCTION release_content;
+    ALTER TABLE resources ADD COLUMN private_data text;
+    ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
+    ALTER TABLE resources ADD CONSTRAINT resources_kind_check CHECK (kind IN ('item','service','method','object'));
+    CREATE TABLE object_blobs (id uuid PRIMARY KEY, resource_id uuid REFERENCES resources(id) ON DELETE SET NULL,
+      created_at timestamptz NOT NULL DEFAULT now())`);
+  const files = [];
+  for (const [name, bytes] of [['memo.md', small], ['large.bin', large]] as const) {
+    const id = randomUUID(), blob = randomUUID();
+    await f.db.pool.query(`INSERT INTO resources(id,owner_id,kind,name,data,private_data) VALUES($1,$2,'object',$3,$4,$5)`,
+      [id, owner.actor.id, name, { size: bytes.byteLength, contentType: 'application/octet-stream' }, blob]);
+    await f.db.pool.query('INSERT INTO object_blobs(id,resource_id) VALUES($1,$2)', [blob, id]);
+    await f.bucket.put('objects/' + blob, bytes);
+    files.push({ id, bytes });
+  }
+  const leftover = randomUUID();
+  await f.db.pool.query('INSERT INTO object_blobs(id) VALUES($1)', [leftover]);
+  await f.bucket.put('objects/' + leftover, Buffer.from('left over'));
+  await f.db.pool.query("INSERT INTO relations(subject_id,relation,resource_id) VALUES($1,'user',$2)", [friend.actor.id, files[0]!.id]);
+  await f.db.pool.query("INSERT INTO operations(id,owner_id,actor_id,name,state,record) VALUES($1,$2,$2,'object.create','succeeded','')",
+    [randomUUID(), owner.actor.id]);
 
-  await f.db.pool.query("DELETE FROM schema_migrations WHERE name='020-upload-history'");
-  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at,answered_at,answered_by)
-    VALUES($1,$2,$3,$3,'approved',$4,now()+interval '1 day',now(),$3)`, [requestId, sender.actor.id, owner.actor.id,
-    await f.vault.encrypt({ creatorActor: sender.actor, operation, submission: null }, 'request:' + requestId)]);
-  await f.db.pool.query(`INSERT INTO operations(id,request_id,owner_id,actor_id,name,state,record)
-    VALUES($1,$2,$3,$3,$4,'succeeded',$5)`, [id, requestId, owner.actor.id, operation.name,
-    await f.vault.encrypt({ actor: owner.actor, input: operation.input, result,
-      proof: null, continuation: null, inFlight: false, submission: null }, 'operation:' + id)]);
-
-  await f.db.migrate(f.config);
-  await f.db.migrate(f.config);
-  const past = await c.operations.get(owner.actor, id);
-  assert.deepEqual(past.input, input);
-  assert.deepEqual(past.result, result);
-  const archived = await c.requests.get(sender.actor, requestId);
-  assert.deepEqual(archived.operation.input, input);
-  assert.deepEqual(archived.performed, { id, state: 'succeeded' });
-  assert.deepEqual(Buffer.from(await c.objects.content(owner.actor, row)), bytes);
-
-  const approved = await c.requests.approve(owner.actor, pending.id);
-  assert.equal(approved.performed?.state, 'succeeded');
-  const saved = ObjectResource.parse((await c.operations.get(owner.actor, approved.performed!.id)).result);
-  assert.deepEqual(Buffer.from(await c.objects.content(owner.actor, await c.resources.get(saved.id))), bytes);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  assert.deepEqual([...f.bucket.objects.keys()].filter(key => key.startsWith('objects/')), []);
+  const memo = await f.resources.get(files[0]!.id);
+  assert.equal(memo.kind, 'item');
+  assert.equal(memo.name, 'memo.md (2)');
+  assert.deepEqual(memo.data, { values: [{ name: 'value', hidden: true, bytes: small.byteLength }] });
+  const reader = { segment: async (id: string, index: number) => f.bucket.get('contents/' + id + '/' + index) };
+  for (const [index, file] of files.entries()) {
+    const content = await f.custody.get(file.id);
+    assert.deepEqual(Buffer.from(await openValue(content, 'value', owner.keys.privateKey, owner.keys.publicKey, reader)), file.bytes);
+    assert.equal('content' in content.values[0]!.sealed, index === 1);
+  }
+  // Whoever used a file opens the item it became.
+  assert.deepEqual(Buffer.from(await openValue(await f.custody.get(files[0]!.id), 'value', friend.keys.privateKey, friend.keys.publicKey)), small);
+  assert.equal((await f.db.one("SELECT count(*)::int n FROM operations WHERE name LIKE 'object.%'"))!.n, 0);
+  assert.equal(await f.db.one("SELECT to_regclass('object_blobs') AS t").then(row => row!.t), null);
+  await assert.rejects(f.db.pool.query("INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,'object','x','{}')",
+    [randomUUID(), owner.actor.id]), { code: '23514' });
 });

@@ -11,12 +11,14 @@ import { enroll, fixture, sealItemValue } from './support.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { Redactor, secretVariants } from '../cli/src/execute.js';
-import { encode, newIdentityKeys, publicPart, seal, wrap } from '../shared/encryption.js';
+import { encode, newIdentityKeys, publicPart, seal, segmentBytes, wrap } from '../shared/encryption.js';
+import { contentLimit } from '../shared/custody.js';
 import { CustodyClient } from '../shared/client.js';
 import { ConnectionClient } from '../shared/connection-client.js';
 import { OperationClient } from '../shared/operation-client.js';
 import { RemoteFlowStore } from '../shared/operation-continuations.js';
 import { jsonResponse } from './flow-support.js';
+import { MemoryBucket } from './fakes.js';
 
 async function cliFixture(environmentOverrides: Record<string, string> = {}, bundleDirectory = resolve('cli/dist')) {
   const reserved = createServer();
@@ -24,7 +26,7 @@ async function cliFixture(environmentOverrides: Record<string, string> = {}, bun
   const port = (reserved.address() as { port: number }).port;
   await new Promise<void>((resolve, reject) => reserved.close(error => error ? reject(error) : resolve()));
   const f = await fixture({ FOUNDATION_ORIGIN: 'http://127.0.0.1:' + port }),
-    context = await createContext(f.config, { db: f.db, mailer: f.mailer }),
+    context = await createContext(f.config, { db: f.db, mailer: f.mailer, storage: new MemoryBucket() }),
     app = await buildApp(context);
   const origin = await app.listen({ host: '127.0.0.1', port }),
     directory = await mkdtemp(join(tmpdir(), 'foundation-cli-test-'));
@@ -88,6 +90,32 @@ async function cliFixture(environmentOverrides: Record<string, string> = {}, bun
   }
   return { f, context, app, origin, directory, run, start, close, person };
 }
+
+test('CLIでアイテムが持ちきれない大きいファイルを保存し、横に値を足しても元のとおりに読み出して書き出す', async (t) => {
+  const c = await cliFixture();
+  t.after(c.close);
+  assert.equal((await c.run(['init', '--name', 'CLI files', '--origin', c.origin])).code, 0);
+  const file = join(c.directory, 'large.bin'), bytes = randomBytes(contentLimit + segmentBytes);
+  await writeFile(file, bytes);
+  const kept = await c.run(['keep', 'Large file', '--file', file]);
+  assert.equal(kept.code, 0, kept.stderr);
+  const resource = JSON.parse(kept.stdout);
+  assert.deepEqual(resource.data.values, [{ name: 'value', hidden: true, bytes: bytes.byteLength }]);
+  const output = join(c.directory, 'read.bin'), read = await c.run(['read', resource.id, '--output', output]);
+  assert.equal(read.code, 0, read.stderr);
+  assert.deepEqual(await readFile(output), bytes);
+  const added = await c.run(['keep', 'Large file', '--hidden', 'note=beside']);
+  assert.equal(added.code, 0, added.stderr);
+  const again = join(c.directory, 'again.bin');
+  assert.equal((await c.run(['read', resource.id, '--value', 'value', '--output', again])).code, 0);
+  assert.deepEqual(await readFile(again), bytes);
+  const opened = join(c.directory, 'opened.ndjson'), exported = await c.run(['export', '--output', opened]);
+  assert.equal(exported.code, 0, exported.stderr);
+  const entry = (await readFile(opened, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    .find(item => item.type === 'resource' && item.resource.id === resource.id);
+  assert.deepEqual(entry.values.map((value: { name: string }) => value.name), ['value', 'note']);
+  assert.deepEqual(Buffer.from(entry.values[0].content, 'base64'), bytes);
+});
 
 test('CLIで登録してアイテムを保存し、コマンドへ渡して出力を伏せ、値を開いて書き出す', async (t) => {
   const c = await cliFixture();

@@ -85,6 +85,13 @@ export class Client {
     if (!parsed.success) throw new UnreadableResponse(this.identity.origin, path, parsed.error);
     return parsed.data;
   }
+  // The bytes at a path, and bytes put at one, as a value kept apart from its item is read and put a segment at a time.
+  async bytes(path: string) {
+    return new Uint8Array(await (await this.response(path)).arrayBuffer());
+  }
+  async put(path: string, body: Uint8Array) {
+    await this.response(path, { method: 'PUT', raw: body });
+  }
   async session() {
     return this.json('/api/session', {}, Session);
   }

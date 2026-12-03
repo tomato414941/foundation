@@ -1,7 +1,7 @@
 import type { Actor, Change } from './authorization.js';
 import type { Queryable } from './database.js';
 import type { Resources, ResourceRow } from './resources.js';
-import { SealedItem, sealedBytes } from '../shared/custody.js';
+import { SealedItem, carriedBytes, contentLimit, sealedBytes } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
 import { Id, ItemData, standingOf } from '../shared/contracts.js';
@@ -9,6 +9,7 @@ import { thumbprint } from '../shared/encryption.js';
 import { keepsFields } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
 import type { Relations } from './relations.js';
+import type { Contents } from './contents.js';
 import { fail } from './errors.js';
 
 export interface ProtectedWrite {
@@ -33,18 +34,30 @@ function keptData(metadata: ItemMetadata, current: Record<string, JsonValue> | u
 // may open it, each by the public key it has; Foundation gives it only to them. Only those it is sealed for can seal it
 // again, so whoever lets someone new open an item seals it for them at once, and Foundation lists what is left.
 export class Custody {
-  constructor(readonly resources: Resources, readonly relations: Relations) {}
+  constructor(readonly resources: Resources, readonly relations: Relations, readonly contents: Contents) {}
 
   // What is kept beside the sealed values: an item seals each of its hidden values under its name, and says how large
-  // each is.
+  // each is. It carries in itself up to the limit; a larger value is kept apart from it, which the save names. An item
+  // that holds a connection or is an application carries its one value.
   metadata(content: SealedItemValue): ItemMetadata {
     const metadata = ItemData.safeParse(content.metadata);
     if (!metadata.success) fail(400, 'invalid_metadata', 'Provide only the public metadata for this item.');
     const hidden = metadata.data.values.flatMap(value => value.hidden ? [value] : []);
-    const size = (name: string) => content.values.flatMap(entry => entry.name === name ? [sealedBytes(entry.sealed)] : [])[0];
-    if (content.values.length !== hidden.length || hidden.some(value => size(value.name) !== value.bytes))
-      fail(400, 'invalid_content', 'Seal each hidden value of the item under its name.');
+    const sealed = (name: string) => content.values.find(entry => entry.name === name)?.sealed;
+    if (content.values.length !== hidden.length || hidden.some(value => {
+      const entry = sealed(value.name);
+      return !entry || 'ciphertext' in entry && sealedBytes(entry) !== value.bytes;
+    })) fail(400, 'invalid_content', 'Seal each hidden value of the item under its name.');
+    if (carriedBytes(content.values) > contentLimit)
+      fail(413, 'content_limit', 'An item carries up to ' + contentLimit + ' bytes. Keep a larger value apart from it.');
+    if ((metadata.data.connection || metadata.data.application) && content.values.some(entry => 'content' in entry.sealed))
+      fail(400, 'invalid_content', 'Keep what a service gave in its item.');
     return metadata.data;
+  }
+  // The contents the item's values keep apart, each with the size the item gives.
+  private apart(content: SealedItemValue, metadata: ItemMetadata) {
+    return content.values.flatMap(entry => 'content' in entry.sealed ? [{ ...entry.sealed.content,
+      bytes: metadata.values.flatMap(value => value.hidden && value.name === entry.name ? [value.bytes] : [])[0]! }] : []);
   }
   // Values entered for a method are the method's fields: one the method keeps secret stays hidden.
   private async entered(metadata: ItemMetadata, connection: Queryable) {
@@ -206,6 +219,7 @@ export class Custody {
         'INSERT INTO resource_custody(resource_id,content) VALUES($1,$2) ON CONFLICT(resource_id) DO UPDATE SET content=EXCLUDED.content',
         [id, JSON.stringify(content)],
       );
+      await this.contents.keep(actor, id, this.apart(content, metadata), connection);
       await this.references(actor, id, metadata, connection);
       await this.resources.audit.record(row.owner_id, actor.id, 'resource.protect', id, { revision: content.revision }, connection);
       if (to && current && current.owner_id !== to) {

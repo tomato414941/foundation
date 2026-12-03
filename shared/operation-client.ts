@@ -12,7 +12,7 @@ import { keyholderOperations } from './keyholder-operations/index.js';
 
 export interface PrivateOperationInput {
   // What the values of an item hold, by name. A value left out keeps what it held.
-  values?: Array<{ name: string; value: string | Uint8Array }>;
+  values?: Array<{ name: string; value: string | Uint8Array | Blob }>;
   clientSecret?: string;
   fields?: Record<string, string>;
   scopes?: string[];

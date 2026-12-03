@@ -2,7 +2,6 @@ import { Form, Link, useLoaderData, useSearchParams, useParams } from 'react-rou
 import { Plus, Search } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import { Notice } from '../components';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/resource-list';
 import { Resource, listOf } from '../../../shared/contracts';
@@ -28,24 +27,21 @@ export default function ResourceList() {
   const { principal, session } = useWorkspace();
   const [search] = useSearchParams();
   const { section = 'items' } = useParams();
-  const available = section === 'storage' ? session.features.storage : true;
   return (
     <Page
       title={t(section)}
       actions={
-        available &&
         principal.createKinds.includes(resourceKind(section)) && (
           <Button asChild>
             <Link to="new">
               <Plus className="size-4" />
-              {t(section === 'storage' ? 'upload' : 'create')}
+              {t('create')}
             </Link>
           </Button>
         )
       }
     >
       <ErrorNotice error={search.get('error')} />
-      {!available && <Notice>{t('featureUnavailable')}</Notice>}
       <Form method="get" className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1 sm:max-w-sm">
           <Search

@@ -46,7 +46,6 @@ export const ResourceKind = z.enum([
   'item',
   'service',
   'method',
-  'object',
 ]);
 export type ResourceKindName = z.infer<typeof ResourceKind>;
 export const PublicKey = z
@@ -70,6 +69,16 @@ export const WrappedKey = z.string().max(16384)
   }, 'Use an A256GCM JWE for the wrapped encryption key.')
   .brand<'WrappedEncryptionKey'>();
 export type WrappedEncryptionKey = z.infer<typeof WrappedKey>;
+// The content key of what is sealed, wrapped for each recipient, who is found by the id of its public key.
+export const SealedRecipients = z
+  .array(
+    z.object({
+      encrypted_key: z.string().max(2048),
+      header: z.object({ kid: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), epk: PublicKey.optional(), alg: z.string().optional() }).passthrough(),
+    }),
+  )
+  .min(1)
+  .max(100);
 export const Sealed = z
   .object({
     protected: z.string().max(2048),
@@ -77,15 +86,7 @@ export const Sealed = z
     ciphertext: z.string().max(2_000_000),
     tag: z.string().max(64),
     aad: z.string().max(2048).optional(),
-    recipients: z
-      .array(
-        z.object({
-          encrypted_key: z.string().max(2048),
-          header: z.object({ kid: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), epk: PublicKey.optional(), alg: z.string().optional() }).passthrough(),
-        }),
-      )
-      .min(1)
-      .max(100),
+    recipients: SealedRecipients,
   })
   .strict();
 export type SealedContent = z.infer<typeof Sealed>;
@@ -434,16 +435,10 @@ export const MethodResource = z.object({
   kind: z.literal('method'),
   data: MethodDefinition,
 });
-export const ObjectResource = z.object({
-  ...resourceBase,
-  kind: z.literal('object'),
-  data: z.object({ size: z.number().int().nonnegative(), contentType: z.string() }),
-});
 export const Resource = z.discriminatedUnion('kind', [
   ItemResource,
   ServiceResource,
   MethodResource,
-  ObjectResource,
 ]);
 export type ResourceView = z.infer<typeof Resource>;
 export type ItemView = z.infer<typeof ItemResource>;

@@ -1,5 +1,5 @@
 import { Link } from 'react-router';
-import { File, KeyRound, Link2, Plug } from 'lucide-react';
+import { KeyRound, Link2, Plug } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { applicationOf, connectionOf } from '../../shared/contracts';
 import type { ResourceView } from '../../shared/contracts';
@@ -51,9 +51,7 @@ export function ResourceTable({
                 ? Link2
                 : item.kind === 'item' && !application
                   ? KeyRound
-                  : item.kind === 'object'
-                    ? File
-                    : Plug;
+                  : Plug;
             return (
               <TableRow key={item.id}>
                 <TableCell className="px-5 py-4">
@@ -91,7 +89,6 @@ export function ResourceTable({
                       )}
                       <div className="flex gap-2 text-xs text-muted-foreground sm:hidden">
                         {stateBadge}
-                        {item.kind === 'object' && <Bytes value={item.data.size} />}
                         {sealedSize !== null && <Bytes value={sealedSize} />}
                       </div>
                     </div>
@@ -99,11 +96,9 @@ export function ResourceTable({
                 </TableCell>
                 <TableCell className="hidden px-5 py-4 text-muted-foreground sm:table-cell">
                   {kinds ? (
-                    t(item.kind === 'object' ? 'object' : sectionFor(item.kind))
+                    t(sectionFor(item.kind))
                   ) : state ? (
                     stateBadge
-                  ) : item.kind === 'object' ? (
-                    <Bytes value={item.data.size} />
                   ) : sealedSize !== null ? (
                     <Bytes value={sealedSize} />
                   ) : (

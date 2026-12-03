@@ -333,6 +333,14 @@ export async function openItemValue(id: string, name: string, principalId: strin
   const client = await custodyClient(principalId);
   return (await client.itemValue((await client.read(id)).content, name)).bytes;
 }
+// A hidden value of an item as a file this browser saves, opened a piece at a time, so that one kept apart from its item
+// in segments is never whole in memory.
+export async function openItemFile(id: string, name: string, principalId: string) {
+  const { custodyClient } = await import('./custody');
+  const client = await custodyClient(principalId), parts: Blob[] = [];
+  for await (const piece of client.pieces((await client.read(id)).content, name)) parts.push(new Blob([new Uint8Array(piece)]));
+  return new Blob(parts);
+}
 
 // A principal's export as its holder keeps it: this browser opens each value sealed for the signed-in principal's key,
 // and names the items whose values stay sealed.
@@ -350,14 +358,17 @@ export async function openedExport(principalId: string, signedIn: string) {
     const failure = (await response.json().catch(() => null)) as { error?: { code?: string } } | null;
     throw new ApiFailure(failure?.error?.code ?? 'failure', response.status);
   }
-  const lines: string[] = [], sealed: string[] = [];
+  const { custodyClient } = await import('./custody');
+  const segments = (await custodyClient(signedIn)).segments;
+  const parts: Blob[] = [], sealed: string[] = [];
   for (const line of (await response.text()).split('\n')) {
     if (!line) continue;
-    const opened = await openExportLine(line, identity);
+    const opened = await openExportLine(line, identity, segments);
     if (opened.sealed) sealed.push(opened.sealed);
-    lines.push(opened.line + '\n');
+    for await (const piece of opened.pieces) parts.push(new Blob([piece]));
+    parts.push(new Blob(['\n']));
   }
-  return { file: new Blob(lines, { type: 'application/x-ndjson' }), sealed };
+  return { file: new Blob(parts, { type: 'application/x-ndjson' }), sealed };
 }
 
 export async function mergeWithPasskey() {

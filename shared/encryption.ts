@@ -88,6 +88,110 @@ export async function open(
   });
   return result.plaintext;
 }
+// What is sealed for several recipients is encrypted once, under a content key of its own, and that key is wrapped for
+// each recipient as a JWE recipient is (RFC 7518 4.6, ECDH-ES+A256KW). Sealing it for others wraps the same key again,
+// and what it encrypts stays as it is.
+const keyAgreement = { name: 'ECDH', namedCurve: 'P-256' } as const;
+const uint32 = (value: number) => {
+  const bytes = new Uint8Array(4);
+  new DataView(bytes.buffer).setUint32(0, value);
+  return bytes;
+};
+const joined = (...parts: Uint8Array[]) => {
+  const bytes = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+  let offset = 0;
+  for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+  return bytes;
+};
+// The key that wraps a content key for one recipient: the Concat KDF over the secret it agrees with them, with neither
+// party named, as ECDH-ES+A256KW derives it.
+async function keyWrappingKey(secret: ArrayBuffer): Promise<CryptoKey> {
+  const algorithm = encode(agreement);
+  const derived = await crypto.subtle.digest('SHA-256',
+    joined(uint32(1), new Uint8Array(secret), uint32(algorithm.byteLength), algorithm, uint32(0), uint32(0), uint32(256)));
+  return crypto.subtle.importKey('raw', derived, 'AES-KW', false, ['wrapKey', 'unwrapKey']);
+}
+const agreed = async (publicKey: PublicEncryptionKey, privateKey: CryptoKey) => crypto.subtle.deriveBits(
+  { name: 'ECDH', public: await crypto.subtle.importKey('jwk', publicPart(publicKey), keyAgreement, false, []) }, privateKey, 256);
+type Recipients = SealedContent['recipients'];
+export function newContentKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+}
+// The content key wrapped for each recipient's public key, under the id it is found by.
+export async function wrapKey(contentKey: CryptoKey, recipients: Array<{ id: string; publicKey: PublicEncryptionKey }>):
+  Promise<Recipients> {
+  if (!recipients.length || new Set(recipients.map((value) => value.id)).size !== recipients.length)
+    throw new Error('Recipients must be distinct and nonempty.');
+  const wrapped = [];
+  for (const recipient of recipients) {
+    const ephemeral = await crypto.subtle.generateKey(keyAgreement, true, ['deriveBits']);
+    const kek = await keyWrappingKey(await agreed(recipient.publicKey, ephemeral.privateKey));
+    wrapped.push({
+      encrypted_key: base64url(new Uint8Array(await crypto.subtle.wrapKey('raw', contentKey, kek, 'AES-KW'))),
+      header: { alg: agreement, kid: recipient.id, epk: publicPart(await crypto.subtle.exportKey('jwk', ephemeral.publicKey) as JWK) },
+    });
+  }
+  return wrapped;
+}
+// The content key, as the recipient with this id unwraps it. Content sealed for one recipient alone may name the
+// ephemeral key in its protected header, which wrapping the key again for others leaves as it is.
+export async function unwrapKey(sealed: { protected?: string; recipients: Recipients }, privateKey: JWK | CryptoKey, id: string):
+  Promise<CryptoKey> {
+  const recipient = sealed.recipients.find((value) => value.header.kid === id);
+  if (!recipient) throw new Error('This principal cannot decrypt the content.');
+  const shared = sealed.protected === undefined ? {} : z.record(z.string(), z.unknown())
+    .parse(JSON.parse(decode(unbase64url(sealed.protected))));
+  const { alg, apu, apv } = { ...shared, ...recipient.header }, epk = recipient.header.epk ?? PublicKey.parse(shared.epk);
+  if (alg !== agreement || apu !== undefined || apv !== undefined) throw new Error('The content key is wrapped another way.');
+  const own = privateKey instanceof CryptoKey ? privateKey
+    : await crypto.subtle.importKey('jwk', { ...publicPart(privateKey), d: privateKey.d }, keyAgreement, false, ['deriveBits']);
+  return crypto.subtle.unwrapKey('raw', new Uint8Array(unbase64url(recipient.encrypted_key)), await keyWrappingKey(await agreed(epk, own)),
+    'AES-KW', 'AES-GCM', true, ['encrypt', 'decrypt']);
+}
+// Content small enough to keep in one piece, encrypted under the content key as the content of a JWE is (A256GCM), for
+// its key to be wrapped beside it.
+const wholeHeader = base64url(encode(JSON.stringify({ enc: encryption })));
+export async function encryptWhole(contentKey: CryptoKey, bytes: Uint8Array) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encode(wholeHeader) }, contentKey,
+    new Uint8Array(bytes)));
+  return { protected: wholeHeader, iv: base64url(iv), ciphertext: base64url(sealed.subarray(0, -16)), tag: base64url(sealed.subarray(-16)) };
+}
+export async function decryptWhole(contentKey: CryptoKey, sealed: Pick<SealedContent, 'protected' | 'iv' | 'ciphertext' | 'tag' | 'aad'>) {
+  if (z.object({ enc: z.literal(encryption) }).passthrough().safeParse(JSON.parse(decode(unbase64url(sealed.protected)))).error)
+    throw new Error('The content is encrypted another way.');
+  const additional = sealed.aad === undefined ? sealed.protected : sealed.protected + '.' + sealed.aad;
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(unbase64url(sealed.iv)), additionalData: encode(additional) },
+      contentKey, joined(unbase64url(sealed.ciphertext), unbase64url(sealed.tag))));
+  } catch {
+    throw new Error('The content does not open with its key.');
+  }
+}
+// Content too large to keep in one piece is encrypted in segments of this size, each under the content key with a nonce
+// of its own: the base nonce with the segment's place and whether it is the last folded into its last five bytes, so
+// that a segment opens only in its place and content cut short does not open (the STREAM construction).
+export const segmentBytes = 4 * 1024 * 1024;
+export const segmentOverhead = 16;
+function segmentNonce(iv: Uint8Array, index: number, last: boolean) {
+  if (iv.byteLength !== 12 || !Number.isInteger(index) || index < 0 || index > 0xffffffff) throw new Error('Choose a segment.');
+  const nonce = iv.slice(), view = new DataView(nonce.buffer);
+  view.setUint32(7, view.getUint32(7) ^ index);
+  nonce[11] = nonce[11]! ^ (last ? 1 : 0);
+  return nonce;
+}
+export async function encryptSegment(contentKey: CryptoKey, iv: Uint8Array, index: number, last: boolean, plaintext: Uint8Array) {
+  return new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: segmentNonce(iv, index, last) }, contentKey,
+    new Uint8Array(plaintext)));
+}
+export async function decryptSegment(contentKey: CryptoKey, iv: Uint8Array, index: number, last: boolean, ciphertext: Uint8Array) {
+  try {
+    return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: segmentNonce(iv, index, last) }, contentKey,
+      new Uint8Array(ciphertext)));
+  } catch {
+    throw new Error('A segment of the content does not open in its place.');
+  }
+}
 export async function hold(privateKey: JWK): Promise<CryptoKey> {
   const key = await importJWK(privateKey, agreement, { extractable: false });
   if (!(key instanceof CryptoKey)) throw new Error('An asymmetric private key is required.');

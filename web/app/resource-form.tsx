@@ -10,7 +10,7 @@ import { CatalogEntry, CatalogMethod, Resource, applicationOf, connectionOf, lis
 import type { CatalogConnectionMethod, ResourceKindName, ResourceView } from '../../shared/contracts';
 import { AppMaterial } from '../../shared/connections';
 import type { ConnectionState } from '../../shared/connections';
-import { actionResult, api, ApiFailure, formText, jsonField, session, upload } from './api';
+import { actionResult, api, ApiFailure, formText, jsonField, session } from './api';
 import { requireKeys } from './keys';
 import { operationClient, custodyClient } from './custody';
 import { ConnectionFields, connectionNeedsMaterial, ConnectionMethodHelp, ConnectionPreparation, connectionFields, connectionInitialValues } from './connection-form';
@@ -94,15 +94,16 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     }
   }
   if (resource && kind === 'item' && resource.kind === 'item') {
-    const client = await custodyClient(sessionData.principal!.id);
-    const opened = replaced ? [] : await client.values((await client.read(resource.id)).content);
-    itemValues = resource.data.values.map(value => {
-      const held = opened.find(entry => entry.name === value.name);
+    const client = await custodyClient(sessionData.principal!.id), saved = replaced ? null : await client.read(resource.id);
+    // A value kept apart from the item is a file too large to show.
+    itemValues = await Promise.all(resource.data.values.map(async value => {
       if (!value.hidden) return { name: value.name, hidden: false, text: value.text, binary: false };
-      if (!held?.hidden) return { name: value.name, hidden: true, text: '', binary: false };
-      try { return { name: value.name, hidden: true, text: new TextDecoder('utf-8', { fatal: true }).decode(held.bytes), binary: false }; }
+      const sealed = saved?.content.values.find(entry => entry.name === value.name)?.sealed;
+      if (!saved || !sealed) return { name: value.name, hidden: true, text: '', binary: false };
+      if ('content' in sealed) return { name: value.name, hidden: true, text: '', binary: true };
+      try { return { name: value.name, hidden: true, text: new TextDecoder('utf-8', { fatal: true }).decode(await client.value(saved.content, value.name)), binary: false }; }
       catch { return { name: value.name, hidden: true, text: '', binary: true }; }
-    });
+    }));
   }
   return {
     kind,
@@ -137,7 +138,6 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
     const form = await request.formData();
     const owner = params.owner!;
     const name = formText(form, 'name');
-    const back = `/p/${owner}/${params.section}`;
     const existing = params.id ? await api('/resources/' + params.id, {}, Resource) : null;
     // The form says what it makes, as its page was opened.
     const asked = formText(form, 'making');
@@ -161,27 +161,17 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
       if (!('flow' in progress)) throw new ApiFailure('invalid_input');
       return redirect('/connections/' + progress.flow.id);
     }
-    if (kind === 'object') {
-      const file = form.get('file');
-      if (!(file instanceof File) || !file.name) throw new ApiFailure('invalid_input');
-      const item = await upload(
-        owner,
-        file,
-        name || file.name,
-        existing ? { id: existing.id, version } : undefined,
-      );
-      return redirect(back + '/' + item.id);
-    }
     let body: Record<string, unknown> = { kind, name };
     if (kind === 'item') {
       await requireKeys();
       const client = await operationClient();
-      // Each value is entered as text or read from a file. One with neither keeps what it held.
-      const values: Array<{ name: string; hidden: boolean }> = [], material: Array<{ name: string; value: string | Uint8Array }> = [];
+      // Each value is entered as text or read from a file, which is read a segment at a time when it is large. One with
+      // neither keeps what it held.
+      const values: Array<{ name: string; hidden: boolean }> = [], material: Array<{ name: string; value: string | Blob }> = [];
       for (let index = 0; index < Number(formText(form, 'valueCount')); index++) {
         const valueName = formText(form, 'valueName:' + index), file = form.get('valueFile:' + index), text = form.get('valueText:' + index);
         values.push({ name: valueName, hidden: form.get('valueHidden:' + index) === 'true' });
-        if (file instanceof File && file.name) material.push({ name: valueName, value: new Uint8Array(await file.arrayBuffer()) });
+        if (file instanceof File && file.name) material.push({ name: valueName, value: file });
         else if (typeof text === 'string') material.push({ name: valueName, value: text });
       }
       const result = await client.perform({ name: 'item.save', input: { ownerId: owner, name,
@@ -222,7 +212,7 @@ export default function ResourceForm() {
 function FormPage() {
   const data = useLoaderData<typeof formLoader>();
   const result = useActionData<typeof formAction>();
-  const { principal, session: sessionData } = useWorkspace();
+  const { principal } = useWorkspace();
   const { t } = useTranslation();
   const navigation = useNavigation(), navigate = useNavigate();
   const existing = data.resource;
@@ -267,7 +257,6 @@ function FormPage() {
     held?.methodId ?? registered?.methodId ?? data.methodId ?? preferred(methods)?.id ?? '',
   );
   const method = eligibleMethods.find((item) => item.id === methodId) ?? data.pinnedMethod ?? undefined;
-  const [fileName, setFileName] = useState('');
   const [values, setValues] = useState(() => (data.itemValues.length ? data.itemValues
     : [{ name: 'value', hidden: true, text: '', binary: false }]).map((value, key) => ({ ...value, key })));
   const matchingApps = data.apps.filter(
@@ -283,14 +272,12 @@ function FormPage() {
   // Client credentials are entered with the connection itself, so only an application approved in a browser can be missing.
   const appMissing = data.kind === 'connection' && !!method && connectionMethod(method).requiresApp &&
     connectionMethod(method).browserAuthorization && matchingApps.length === 0;
-  const unavailable = data.kind === 'object' && !sessionData.features.storage;
   const nameField = (
     <InputField
       name="name"
       label={t('name')}
       defaultValue={existing?.name ?? ''}
-      required={!['connection', 'object'].includes(data.kind) || data.kind === 'connection' && !service}
-      hint={data.kind === 'object' && fileName ? fileName : undefined}
+      required={data.kind !== 'connection' || !service}
       maxLength={200}
     />
   );
@@ -330,7 +317,6 @@ function FormPage() {
     >
       <ErrorNotice error={result && 'error' in result ? result.error : null} />
       {data.replaced && <Notice tone="warning">{t(data.kind === 'connection' ? 'errors.not_sealed_for_key' : 'valueReplaced')}</Notice>}
-      {unavailable && <Notice tone={'info'}>{t('featureUnavailable')}</Notice>}
       <Form method="post" encType="multipart/form-data">
         <div className="flex min-w-0 flex-col gap-6">
           <input type="hidden" name="version" value={existing?.version ?? ''} />
@@ -383,17 +369,6 @@ function FormPage() {
                     </Button>
                   </div>
                 </Panel>
-              )}
-              {data.kind === 'object' && (
-                <InputField
-                  type="file"
-                  required
-                  name="file"
-                  label={t('file')}
-                  onChange={(event) =>
-                    setFileName((event.target as HTMLInputElement).files?.[0]?.name ?? '')
-                  }
-                />
               )}
               {['connection', 'app'].includes(data.kind) && (
                 <Panel>
@@ -501,7 +476,7 @@ function FormPage() {
                 />
               )}
             </>
-          {!unavailable && !methodUnavailable && !appMissing && (
+          {!methodUnavailable && !appMissing && (
             <SaveBar
               back={back}
               label={
@@ -509,9 +484,7 @@ function FormPage() {
                   ? keyTitle ? 'save' : 'connect'
                   : existing
                     ? 'save'
-                    : data.kind === 'object'
-                      ? 'upload'
-                      : 'create'
+                    : 'create'
               }
               busy={navigation.state === 'submitting'}
             />

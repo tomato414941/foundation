@@ -41,7 +41,6 @@ definition principal {
   permission create_item = create + use
   permission create_service = create + use
   permission create_method = create + use
-  permission create_object = create + use
 }
 
 // An item: values kept together, some hidden. A key protects its hidden values, which are sealed for everyone who may
@@ -104,21 +103,3 @@ definition method {
   permission rename = update
 }
 
-// An object. A delegate works with it as the owner does, short of deciding for it.
-definition object {
-  relation owner: principal
-  relation reader: principal
-  relation editor: principal
-  relation deleter: principal
-  relation sharer: principal
-  relation transferrer: principal
-  relation user: principal
-
-  permission read = owner->use + reader->stands
-  permission update = owner->use + editor->stands
-  permission delete = owner->use + deleter->stands
-  permission share = owner->stands + sharer->stands
-  permission transfer = owner->stands + transferrer->stands
-  permission use = owner->use + user->stands
-  permission rename = update
-}

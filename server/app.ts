@@ -169,7 +169,6 @@ export async function buildApp(context: Context) {
     server: { name: 'Foundation' },
     features: {
       email: context.mailer.enabled,
-      storage: context.objects.store.enabled,
     },
   }));
   app.post(

@@ -11,7 +11,7 @@ test('所有の始まりを、作ったときと持ち主が変わるたびに�
     (await f.db.one<{ owned_at: Date | null }>(`SELECT owned_at FROM ${table} WHERE id=$1`, [id]))!.owned_at?.toISOString() ?? null;
   const recorded = async (id: string) => (await f.db.one<{ created_at: Date }>(
     "SELECT created_at FROM audit_log WHERE action='resource.receive' AND target_id=$1", [id]))!.created_at.toISOString();
-  const kept = await f.resources.insert(owner.actor.id, 'object', 'kept.txt', { size: 0, contentType: 'text/plain' });
+  const kept = await f.resources.insert(owner.actor.id, 'service', 'kept.txt', { name: 'kept.txt', methods: {} });
   assert.equal(await owned('resources', kept.id), kept.created_at.toISOString());
   assert.equal(await owned('principals', owner.actor.id), null);
   assert.equal(await owned('principals', team.id), (await f.principals.get(team.id)).created_at.toISOString());

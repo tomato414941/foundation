@@ -4,6 +4,7 @@ import { Ok } from '../../shared/contracts';
 import { Session } from '../../shared/session';
 import type { SessionView } from '../../shared/session';
 import { ClientFailure } from '../../shared/client';
+import type { JsonApi } from '../../shared/client';
 import { RequestView } from '../../shared/operations';
 import type { PrincipalView } from '../../shared/contracts';
 import { heldKeys } from './keys';
@@ -95,25 +96,27 @@ export async function actionResult<T>(action: () => Promise<T>) {
     return { error: errorCode(error) };
   }
 }
-export async function upload(
-  owner: string,
-  file: File,
-  name: string,
-  existing?: { id: string; version: number },
-) {
-  const query = new URLSearchParams({
-    contentType: file.type || 'application/octet-stream',
-    ...(existing ? { version: String(existing.version) } : { name }),
-  });
-  const response = await fetch(
-    existing ? `/api/resources/${existing.id}/content?${query}` : `/api/principals/${owner}/objects?${query}`,
-    {
-      method: existing ? 'PUT' : 'POST',
-      headers: { 'content-type': 'application/octet-stream' },
-      body: file,
-    },
-  );
-  const value = await response.json();
-  if (!response.ok) throw new ApiFailure(value.error?.code ?? 'failure', response.status);
-  return value as { id: string };
+// The bytes at an API path, and bytes put at one, as a value kept apart from its item is read and put a segment at a time.
+async function binary(path: string, init: RequestInit) {
+  let response: Response;
+  try {
+    response = await fetch('/api' + path, { credentials: 'same-origin', ...init });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    throw new ApiFailure('network', 0);
+  }
+  if (!response.ok) {
+    const value: unknown = await response.json().catch(() => null);
+    throw new ApiFailure(response.status === 429 ? 'rate_limit'
+      : ((value as { error?: { code?: string } } | null)?.error?.code ?? 'failure'), response.status);
+  }
+  return response;
 }
+// What the shared clients reach Foundation through from this browser.
+export const browserApi: JsonApi = {
+  json: (path, options, schema) => api(path.slice(4), options, schema),
+  bytes: async path => new Uint8Array(await (await binary(path.slice(4), {})).arrayBuffer()),
+  put: async (path, body) => {
+    await binary(path.slice(4), { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(body) });
+  },
+};

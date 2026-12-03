@@ -1,5 +1,5 @@
 import { Button } from '../components/ui/button';
-import { InputField, TextareaField } from '../form-fields';
+import { TextareaField } from '../form-fields';
 import { useId, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
@@ -11,8 +11,9 @@ import type { ConnectionView, ItemValueView } from '../../../shared/contracts';
 import { catalogDefinition } from '../../../shared/connection-methods';
 import { connectionConsole } from '../../../shared/connection-fields';
 import { decode } from '../../../shared/encryption';
+import { contentLimit } from '../../../shared/custody';
 import { api, actionResult, ApiFailure } from '../api';
-import { openItemValue, requireKeys } from '../keys';
+import { openItemFile, openItemValue, requireKeys } from '../keys';
 import {
   Bytes,
   Confirm,
@@ -57,12 +58,6 @@ export default function ResourceDetail() {
   const result = useActionData<typeof clientAction>();
   const { session } = useWorkspace();
   const { t } = useTranslation();
-  const task = useTask();
-  const [link, setLink] = useState<{
-    url: string;
-    expiresAt: string;
-  } | null>(null);
-  const [minutes, setMinutes] = useState(15);
   const can = (action: (typeof item.permissions)[number]) => item.permissions.includes(action);
   if (holdsConnection(item))
     return <ConnectionDetail key={item.id} item={item} serviceConsole={serviceConsole} />;
@@ -90,7 +85,7 @@ export default function ResourceDetail() {
         </>
       }
     >
-      <ErrorNotice error={task.error ?? (result && 'error' in result ? result.error : null)} />
+      <ErrorNotice error={result && 'error' in result ? result.error : null} />
       <Panel><BoxDetails item={item} /></Panel>
       {item.kind === 'item' && item.data.application && (
         <Panel>
@@ -105,53 +100,6 @@ export default function ResourceDetail() {
               fileName={item.data.values.length === 1 ? item.name : item.name + '-' + value.name}
               principalId={session.principal!.id} opens={can('reveal')} />)}
           </div>
-        </Panel>
-      )}
-      {item.kind === 'object' && (
-        <Panel>
-          <div className="flex min-w-0 flex-wrap items-center gap-4">
-            <Button variant="default" asChild>
-              <a href={`/api/resources/${item.id}/content`}>{t('download')}</a>
-            </Button>
-            {can('update') && (
-              <Button variant="ghost" asChild>
-                <Link to="edit">{t('replaceObject')}</Link>
-              </Button>
-            )}
-          </div>
-          <p className="leading-relaxed text-muted-foreground text-sm">{t('linkHelp')}</p>
-          <div className="flex min-w-0 flex-col sm:flex-row sm:items-center gap-4">
-            <InputField
-              type="number"
-              label={t('expires') + ' (' + t('minutes') + ')'}
-              value={minutes}
-              onChange={(event) => setMinutes(Number(event.target.value))}
-              min={1}
-              max={1440}
-            />
-            <Button
-              loading={task.busy}
-              onClick={() =>
-                task.run(async () =>
-                  setLink(
-                    await api(`/resources/${item.id}/link`, { method: 'POST', body: { minutes } }),
-                  ),
-                )
-              }
-              variant="ghost"
-            >
-              {t('createLink')}
-            </Button>
-          </div>
-          {link && (
-            <>
-              <InputField label={t('link')} value={link.url} readOnly={true} />
-              <Copy value={link.url} />
-              <p className="leading-relaxed text-sm">
-                <DateText value={link.expiresAt} />
-              </p>
-            </>
-          )}
         </Panel>
       )}
       {item.kind === 'method' && can('use') && (
@@ -254,7 +202,8 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
   );
 }
 
-// One value of an item: a shown value is read here, a hidden one is opened in this browser when asked for.
+// One value of an item: a shown value is read here, a hidden one is opened in this browser when asked for: shown, when it
+// is small enough to read, or saved as a file.
 function ItemValueRow({ itemId, fileName, value, principalId, opens }: { itemId: string; fileName: string; value: ItemValueView;
   principalId: string; opens: boolean }) {
   const { t } = useTranslation();
@@ -263,6 +212,10 @@ function ItemValueRow({ itemId, fileName, value, principalId, opens }: { itemId:
   const reveal = async () => {
     await requireKeys(principalId);
     return openItemValue(itemId, value.name, principalId);
+  };
+  const save = async () => {
+    await requireKeys(principalId);
+    saveFile(await openItemFile(itemId, value.name, principalId), fileName);
   };
   return (
     <div className="flex min-w-0 flex-col gap-3 py-4 first:pt-0 last:pb-0">
@@ -275,12 +228,11 @@ function ItemValueRow({ itemId, fileName, value, principalId, opens }: { itemId:
         </div>
         {value.hidden && opens && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button loading={task.busy} variant="outline"
+            {value.bytes <= contentLimit && <Button loading={task.busy} variant="outline"
               onClick={() => task.run(async () => setContent(content ? null : await reveal()))}>
               {t(content ? 'hide' : 'reveal')}
-            </Button>
-            <Button loading={task.busy} variant="ghost"
-              onClick={() => task.run(async () => saveFile(await reveal(), fileName))}>
+            </Button>}
+            <Button loading={task.busy} variant="ghost" onClick={() => task.run(save)}>
               {t('download')}
             </Button>
           </div>
@@ -311,11 +263,6 @@ function BoxDetails({ item }: { item: Exclude<Awaited<ReturnType<typeof clientLo
       <Detail label={t('updated')}>
         <DateText value={item.updatedAt} />
       </Detail>
-      {item.kind === 'object' && (
-        <Detail label={t('size')}>
-          <Bytes value={item.data.size} />
-        </Detail>
-      )}
     </>
   );
 }

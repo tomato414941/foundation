@@ -34,8 +34,6 @@ export class Accounts {
           const content = await c.db.one<{ content: unknown }>('SELECT content FROM resource_custody WHERE resource_id=$1', [row.id]);
           if (content) entry.custody = content.content;
         }
-        if (row.kind === 'object')
-          entry.content = Buffer.from(await c.objects.store.get(row.private_data!)).toString('base64');
         yield JSON.stringify(entry) + '\n';
       }
       if (rows.length < 50) break;
@@ -74,7 +72,7 @@ export class Accounts {
     const rows = await c.db.all<ResourceRow>('SELECT * FROM resources WHERE owner_id=$1', [id]);
     if (rows.some((row) => serviceMethod(row)))
       fail(409, 'connections_active', 'Disconnect services before deleting this principal.');
-    // The database keeps object cleanup jobs after the owning resource is removed.
+    // What the items' values keep apart from them is released with them, and removed afterwards.
     await c.db.transaction(async (connection) => {
       await connection.query(
         'DELETE FROM resource_references WHERE resource_id IN (SELECT id FROM resources WHERE owner_id=$1)',
