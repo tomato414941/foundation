@@ -25,7 +25,7 @@ import type { ItemValueInput } from '../../shared/client.js';
 import { openExportLine } from '../../shared/custody.js';
 import { RequestCreate, RequestView } from '../../shared/operations.js';
 import type { RequestRecordView } from '../../shared/operations.js';
-import { awaitRequestedConnection, chooseMethod, connectionInput, connectionOutput, connectionOwner, connectionResult, existingConnection,
+import { awaitRequestedConnection, chooseMethod, connectionInput, connectionOutput, connectionOwner, connectionResult, existingConnections,
   handedOver, ownerApplication, requestConnection } from './connections.js';
 import type { OperationResultView } from '../../shared/operation-client.js';
 import { connectionMethod } from '../../shared/connection-methods.js';
@@ -45,9 +45,9 @@ Usage: foundation <command> [options]
   identity list                        List the identities saved on this machine
   identity use ID                      Make a saved identity the default
   request-access [--to ID] [--wait]     Ask another principal to delegate to this machine
-  connect SERVICE [--owner ID] [--needs NAME] [--why TEXT] [--wait]
+  connect SERVICE [--owner ID] [--needs NAME] [--scope NAME] [--why TEXT] [--wait]
                                        Find a connection you can use, connect the service yourself when you may,
-                                       or ask its owner
+                                       or ask its owner. Several that fit are listed for you to choose
   connect SERVICE --field NAME=VALUE ... [--name NAME] [--owner ID]
                                        Make a connection with the values given, this machine's own unless
                                        --owner names another
@@ -56,9 +56,11 @@ Usage: foundation <command> [options]
   connect wait ID                      Wait for the owner to finish a requested connection
   connect continue ID                  Finish a connection this machine started, or one a browser could not
                                        finish that this machine may make
-  list [NAME] [--kind KIND] [--owner ID]
+  list [QUERY] [--kind KIND] [--owner ID]
                                        Show what this machine may read, of its own and of those it acts for:
-                                       IDs, names and kinds, never values. NAME keeps the names that contain it
+                                       IDs, names and kinds, and the services, methods, permissions and outputs
+                                       of connections, never values. QUERY keeps those whose ID, name, value
+                                       names, services, method, permissions or outputs contain it
   keep NAME (--file FILE | --stdin)    Save an item with one hidden value, sealed on this machine
   keep NAME [--hidden VALUE=TEXT] ... [--shown VALUE=TEXT] ... [--method ID]
                                        Save named values in an item: hidden ones are sealed, shown ones are
@@ -80,9 +82,11 @@ Options:
                          one whose things list shows
   --kind KIND            The kind list shows, such as item or method (by default every kind)
   --needs NAME           Output a requested connection must give, such as RUNPOD_API_KEY (repeatable)
-  --method ID            Connection method a request asks for, or the one an item's values are used with
+  --method ID            Connection method a request asks for or a connection found was made with, or the
+                         one an item's values are used with
   --connection ID        Connection to connect again
-  --scope NAME           Service permission a connection asks for (repeatable; by default those it has)
+  --scope NAME           Service permission a connection asks for, or that one found must hold
+                         (repeatable; by default those it has)
   --app ID               Application a new connection is authorized through, when the owner has several
   --why TEXT             Why a connection is requested, shown to its owner
   --new                  Ask for another connection even if the owner has one
@@ -496,11 +500,18 @@ async function main(argv: string[]) {
     const methodId = args.values.method ?? again?.data.connection.methodId;
     let chosen = await chooseMethod(client, { service, methodId, needs, making: mayMake && !fields });
     const wanted = needs.length ? needs : connectionMethod(chosen.method).outputs;
-    const found = args.values.new || again || fields ? null
-      : await existingConnection(client, { owner: connectionOwnerId, canListOwner: !!connectionOwnerView,
-        service: chosen.service, outputs: wanted });
-    if (found) {
-      await output({ kind: 'existing', ...connectionOutput(found), next: 'Use this connection, or add --new to ask for another.' }, args);
+    const found = args.values.new || again || fields ? []
+      : await existingConnections(client, { owner: connectionOwnerId, canListOwner: !!connectionOwnerView,
+        service: chosen.service, methodId: args.values.method, outputs: wanted, scopes: args.values.scope ?? [] });
+    // Of several that fit, which is meant is the caller's to say: the one for the account or permissions it needs.
+    if (found.length > 1) throw new Error('Several ' + chosen.service.name + ' connections fit. Use the one you need by its ID, ' +
+      'keep those of a method with --method or with a permission with --scope, or add --new to ask for another: ' +
+      found.map(connection => {
+        const shown = connectionOutput(connection);
+        return shown.connectionId + ' (' + [shown.name, shown.method, ...shown.scopes ?? []].join(', ') + ')';
+      }).join('; '));
+    if (found.length) {
+      await output({ kind: 'existing', ...connectionOutput(found[0]!), next: 'Use this connection, or add --new to ask for another.' }, args);
       return 0;
     }
     // Values given here are sealed on this machine into the connection it makes.
@@ -526,7 +537,7 @@ async function main(argv: string[]) {
       if (!again && !args.values.method) chosen = await chooseMethod(client, { service, needs });
     }
     const request = await requestConnection(client, { owner: connectionOwnerId, method: chosen.method, why: args.values.why,
-      connectionId: again?.id, userId: connectionOwnerView?.permissions.includes('use') ? undefined : self });
+      connectionId: again?.id, userId: connectionOwnerView?.permissions.includes('use') ? undefined : self, scopes: args.values.scope });
     await output({ kind: 'requested', requestId: request.id, to: request.to,
       method: chosen.method.id, outputs: connectionMethod(chosen.method).outputs, url: request.url, expiresAt: request.expiresAt,
       next: 'Give the URL to ' + (request.to?.name ?? 'the owner') + ', then run foundation connect wait ' + request.id }, args);

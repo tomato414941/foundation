@@ -21,17 +21,28 @@ export async function* heldBy(client: Client, owner: string,
   } while (after);
 }
 
-// What a command needs to name a thing and choose what it gives: an item's values by name, and the services it reaches
-// with the outputs its method gives. Values stay out.
-function line(resource: ResourceView, owner: string) {
+// What a command needs to name a thing and choose what it gives: an item's values by name, and the services a connection
+// reaches, the method it was made with, the permissions the service granted when they are known, and the outputs it
+// gives. Values stay out.
+type Line = { id: string; kind: Kind; name: string; owner: string; values?: string[]; application?: string; services?: string[];
+  method?: string; scopes?: string[]; outputs?: string[]; state?: string };
+function line(resource: ResourceView, owner: string): Line {
   const named = { id: resource.id, kind: resource.kind, name: resource.name, owner };
   if (resource.kind !== 'item') return named;
   const { method, connection, application, values } = resource.data;
   if (application) return { ...named, application: application.methodId };
   // The tokens Foundation keeps for a connection are not a value to choose.
   const own = connection && !method ? {} : { values: values.map(value => value.name) };
-  return connection ? { ...named, ...own, services: connection.services.map(service => service.name), outputs: connection.outputs,
+  return connection ? { ...named, ...own, services: connection.services.map(service => service.name), method: connection.methodId,
+    ...(connection.scopesStatus === 'unknown' ? {} : { scopes: connection.scopes }), outputs: connection.outputs,
     state: connection.state } : { ...named, ...own };
+}
+// A thing answers to a query that is a part, in any case, of what its line names it by or says it gives, or of the ID of
+// a service it reaches, so that a connection is found by its service, method or outputs whatever it was named.
+function answers(resource: ResourceView, found: Line, query: string) {
+  const services = resource.kind === 'item' ? resource.data.connection?.services.map(service => service.id) ?? [] : [];
+  return [found.id, found.name, ...found.values ?? [], found.application ?? '', ...found.services ?? [], ...services,
+    found.method ?? '', ...found.scopes ?? [], ...found.outputs ?? []].some(word => word.toLowerCase().includes(query));
 }
 
 // Everything this machine may read: what each principal it may read holds and what others let it read, or what one
@@ -43,14 +54,15 @@ export async function holdings(client: Client, narrow: { query?: string; kind?: 
   const owners = new Map((await client.session()).principals.map(principal => [principal.id, principal.name]));
   const found = new Map<string, ResourceView>();
   for (const owner of narrow.owner ? [narrow.owner] : owners.keys())
-    for await (const resource of heldBy(client, owner, { kind, query: narrow.query })) found.set(resource.id, resource);
-  if (!narrow.owner) {
-    const wanted = narrow.query?.toLowerCase();
+    for await (const resource of heldBy(client, owner, { kind })) found.set(resource.id, resource);
+  if (!narrow.owner)
     for (const resource of (await client.json('/api/resources/shared', {}, listOf(Resource))).items)
-      if ((!kind || resource.kind === kind) && (!wanted || resource.name.toLowerCase().includes(wanted))) found.set(resource.id, resource);
-  }
+      if (!kind || resource.kind === kind) found.set(resource.id, resource);
   for (const { ownerId } of found.values())
     if (!owners.has(ownerId)) owners.set(ownerId, (await client.json('/api/identities/' + ownerId, {}, identity)).name);
-  return [...found.values()].map(resource => line(resource, owners.get(resource.ownerId)!))
-    .sort((a, b) => a.owner.localeCompare(b.owner) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
+  const wanted = narrow.query?.toLowerCase();
+  return [...found.values()].flatMap(resource => {
+    const shown = line(resource, owners.get(resource.ownerId)!);
+    return !wanted || answers(resource, shown, wanted) ? [shown] : [];
+  }).sort((a, b) => a.owner.localeCompare(b.owner) || a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name));
 }

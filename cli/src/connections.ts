@@ -106,32 +106,37 @@ export function handedOver(operation: OperationRecordView, method: CatalogConnec
   return connectionInput({ ownerId: input.ownerId, method, name: input.name ?? method.defaultName, connectionId: input.connectionId,
     appId: input.appId, scopes: input.scopes, fields: input.fields });
 }
-// A ready connection the caller may use, from the owner's list or among items shared with the caller.
-export async function existingConnection(client: Client, input: {
-  owner: string; canListOwner: boolean; service: CatalogService; outputs: string[];
+// The ready connections the caller may use that were made with the method named, give the outputs and hold every
+// permission asked for, from the owner's list or among items shared with the caller.
+export async function existingConnections(client: Client, input: {
+  owner: string; canListOwner: boolean; service: CatalogService; methodId?: string; outputs: string[]; scopes: string[];
 }) {
-  const { owner, canListOwner, service, outputs } = input;
+  const { owner, canListOwner, service, methodId, outputs, scopes } = input;
   const matches = (item: z.infer<typeof Resource>): item is ConnectionView => item.ownerId === owner &&
     holdsConnection(item) && item.permissions.includes('reveal') && item.data.connection.state === 'ready' &&
     item.data.connection.services.some(entry => entry.id === service.id) &&
-    outputs.every(name => item.data.connection.outputs.includes(name));
-  if (!canListOwner) {
-    const shared = await client.json('/api/resources/shared', {}, listOf(Resource));
-    return shared.items.find(matches) ?? null;
-  }
-  for await (const item of heldBy(client, owner, { holding: 'connection' })) if (matches(item)) return item;
-  return null;
+    (!methodId || item.data.connection.methodId === methodId) &&
+    outputs.every(name => item.data.connection.outputs.includes(name)) &&
+    scopes.every(scope => item.data.connection.scopes.includes(scope));
+  if (!canListOwner) return (await client.json('/api/resources/shared', {}, listOf(Resource))).items.filter(matches);
+  const found: ConnectionView[] = [];
+  for await (const item of heldBy(client, owner, { holding: 'connection' })) if (matches(item)) found.push(item);
+  return found;
 }
 export function connectionOutput(connection: ConnectionView) {
-  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, outputs: connection.data.connection.outputs };
+  const { methodId, scopes, scopesStatus, outputs } = connection.data.connection;
+  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, method: methodId,
+    ...(scopesStatus === 'unknown' ? {} : { scopes }), outputs };
 }
-// Asks the owner to make the connection in their browser, entering what it needs there.
+// Asks the owner to make the connection in their browser, entering what it needs there and allowing the permissions
+// asked for.
 export async function requestConnection(client: Client, input: {
-  owner: string; method: CatalogConnectionMethod; why?: string; connectionId?: string; userId?: string;
+  owner: string; method: CatalogConnectionMethod; why?: string; connectionId?: string; userId?: string; scopes?: string[];
 }) {
   return client.json('/api/requests', { method: 'POST', body: { to: input.owner, message: input.why ?? '', operation: {
     name: 'connection.connect', input: { ownerId: input.owner, methodId: input.method.id, name: Name.parse(input.method.defaultName),
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
+      ...(input.scopes?.length ? { scopes: input.scopes } : {}),
       ...(!input.connectionId && input.userId ? { users: [input.userId] } : {}) } } } }, RequestView);
 }
 // Waits for the owner to answer, then for the connection they made.

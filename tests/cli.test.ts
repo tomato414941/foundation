@@ -7,7 +7,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { enroll, fixture, sealItemValue } from './support.js';
+import { enroll, fixture, sealItemValue, sealPart } from './support.js';
 import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { Redactor, secretVariants } from '../cli/src/execute.js';
@@ -464,7 +464,7 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   assert.deepEqual(first, { id: own.id, kind: 'item', name: 'Machine login', owner: 'Asking machine', values: ['account', 'password'] });
   assert.deepEqual(second, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
   assert.deepEqual({ ...third, services: third.services.length }, { id: connection.id, kind: 'item', name: 'Render REST',
-    owner: 'Key owner', values: ['token'], services: 1, outputs: ['RENDER_API_KEY'], state: 'ready' });
+    owner: 'Key owner', values: ['token'], services: 1, method: 'render:token', outputs: ['RENDER_API_KEY'], state: 'ready' });
   // One thing to a line between the brackets, and nothing a value holds.
   assert.equal(listed.stdout.trim().split('\n').length, 5);
   assert.doesNotMatch(listed.stdout, /secret-value|render-connection-secret|machine@example\.test/);
@@ -498,6 +498,44 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   const given = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: plain.id, output: 'RENDER_API_KEY' } }]),
     '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
   assert.deepEqual([given.code, given.stdout], [0, '19']);
+});
+
+// The owner holds a GitHub connection made in a browser, with the permissions GitHub reported granting.
+async function githubConnection(c: Awaited<ReturnType<typeof cliFixture>>, owner: { actor: Parameters<typeof c.f.keep>[0] },
+  name: string, scopes: string[]) {
+  const content = await sealPart('connection', 'github-refresh-token', await c.f.custody.ownerRecipients(owner.actor.id), 1, {
+    state: 'ready', methodId: 'github:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null, accountId: null,
+    accountVerified: false, scopes, scopesStatus: 'reported', outputs: ['GH_TOKEN', 'GITHUB_TOKEN'] });
+  return c.f.custody.put(owner.actor, { id: randomUUID(), name, ownerId: owner.actor.id, content, labels: { account: name } });
+}
+
+test('CLIの一覧は、名前にサービス名がない接続をサービスの名前とIDと方法と出力名とIDで引き、方法と許された権限を示す', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, api, save } = await connectionRequester(c, { delegate: true });
+  const deploy = await save('render:token', 'Deploy key', { fields: { token: 'render-connection-secret' } });
+  const work = await githubConnection(c, owner, 'Work account', ['repo', 'read:org']);
+  const listed = async (query: string) => {
+    const result = await c.run(['list', query]);
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout) as Array<Record<string, unknown>>;
+  };
+  const names = async (query: string) => (await listed(query)).map(item => item.name);
+  assert.deepEqual(await names('Render'), ['Deploy key']);
+  assert.deepEqual(await names('render_api_key'), ['Deploy key']);
+  assert.deepEqual(await names('github:oauth'), ['Work account']);
+  assert.deepEqual(await names('read:org'), ['Work account']);
+  assert.deepEqual(await names(work.id.slice(0, 13)), ['Work account']);
+  const [shown] = await listed('github');
+  assert.deepEqual(shown, { id: work.id, kind: 'item', name: 'Work account', owner: 'Key owner', services: ['GitHub'],
+    method: 'github:oauth', scopes: ['repo', 'read:org'], outputs: ['GH_TOKEN', 'GITHUB_TOKEN'], state: 'ready' });
+  // A permission the service never reported is not shown as one the connection lacks.
+  const [token] = await listed(deploy.id);
+  assert.deepEqual([token!.method, 'scopes' in token!], ['render:token', false]);
+  // A service its owner defined is named by an ID that neither its name nor the method it uses holds.
+  const portal = await api.json<{ id: string }>('/api/principals/' + owner.actor.id + '/resources', { method: 'POST', body: {
+    kind: 'service', name: 'Billing portal', definition: { name: 'Billing portal', methods: { api: 'http:bearer' } } } });
+  await save('http:bearer', 'Invoices', { fields: { url: 'https://billing.example/api', token: 'billing-private-bearer' } });
+  assert.deepEqual(await names(portal.id), ['Invoices', 'Billing portal']);
 });
 
 for (const [methodId, output, first, next] of [
@@ -596,6 +634,38 @@ test('CLIの接続依頼は必要な出力名で接続方法を選び、決ま�
   const named = await c.run(['connect', 'cloudrift', '--owner', second.actor.id]);
   assert.equal(named.code, 0, named.stderr);
   assert.equal(JSON.parse(named.stdout).to.id, second.actor.id);
+});
+
+test('CLIの接続は、名指した方法で作られ求めた権限を持つものだけを今ある接続として返し、合うものが複数あれば黙って選ばずに候補を示して止め、持ち主への依頼に求めた権限を載せる', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, api, save } = await connectionRequester(c, { delegate: true });
+  const work = await githubConnection(c, owner, 'Work account', ['repo']);
+  const personal = await githubConnection(c, owner, 'Personal account', ['repo', 'gist']);
+  const deploy = await save('github:token', 'Deploy token', { fields: { token: 'github-deploy-secret' } });
+  const several = await c.run(['connect', 'github']);
+  assert.equal(several.code, 1);
+  assert.match(several.stderr, /Several GitHub connections fit/);
+  assert.match(several.stderr, new RegExp(work.id + ' \\(Work account, github:oauth, repo\\)'));
+  assert.match(several.stderr, new RegExp(personal.id + ' \\(Personal account, github:oauth, repo, gist\\)'));
+  assert.match(several.stderr, new RegExp(deploy.id + ' \\(Deploy token, github:token\\)'));
+  const existing = async (...args: string[]) => {
+    const result = await c.run(['connect', 'github', ...args]);
+    assert.equal(result.code, 0, result.stderr);
+    const shown = JSON.parse(result.stdout);
+    return [shown.kind, shown.connectionId, shown.method, shown.scopes];
+  };
+  assert.deepEqual(await existing('--scope', 'gist'), ['existing', personal.id, 'github:oauth', ['repo', 'gist']]);
+  assert.deepEqual(await existing('--method', 'github:token'), ['existing', deploy.id, 'github:token', undefined]);
+  const oauth = await c.run(['connect', 'github', '--method', 'github:oauth']);
+  assert.equal(oauth.code, 1);
+  assert.doesNotMatch(oauth.stderr, new RegExp(deploy.id));
+  // None that holds the permission is a reason to ask the owner for one that does, not to hand over one without it.
+  const lacking = await c.run(['connect', 'github', '--method', 'github:oauth', '--scope', 'repo', '--scope', 'workflow']);
+  assert.equal(lacking.code, 0, lacking.stderr);
+  const request = JSON.parse(lacking.stdout);
+  assert.equal(request.kind, 'requested');
+  const asked = await api.json<{ operation: { input: { methodId: string; scopes: string[] } } }>('/api/requests/' + request.requestId);
+  assert.deepEqual([asked.operation.input.methodId, asked.operation.input.scopes], ['github:oauth', ['repo', 'workflow']]);
 });
 
 // The owner keeps a GitHub OAuth application, as its browser saves one.

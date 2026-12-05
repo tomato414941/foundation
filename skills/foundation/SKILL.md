@@ -8,9 +8,11 @@ description: Use Foundation, a store of credentials and connections, SSH keys am
 - Foundation keeps credentials as items. An item holds named values that are
   hidden or shown, or a connection (a login to a service or a server, with
   named outputs). Each belongs to a principal, such as a machine that has
-  signed in. Commands name them by ID, and `foundation list NAME` shows the
-  IDs of those whose names contain NAME. IDs belong to one installation, so
-  keep them out of repositories. `foundation --help` lists every command.
+  signed in. Commands name them by ID, and `foundation list QUERY` shows the
+  IDs of those whose name, ID, value names, services, method, permissions or
+  outputs contain QUERY, so a connection is found by its service whatever it
+  is named. IDs belong to one installation, so keep them out of repositories.
+  `foundation --help` lists every command.
 - Programs never call Foundation. A program takes its credentials as any
   program would, from environment variables, files or the SSH agent, and the
   command line that runs it is wrapped with Foundation.
