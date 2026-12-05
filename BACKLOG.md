@@ -1,3 +1,2 @@
-- [waiting] Google Cloud の OAuth 同意画面に https://foundationsystems.app/privacy を登録して本番へ切り替え、Google 接続をつなぎ直す（support@foundationsystems.app への転送は確認済み）。切り替えが終わったら教えてください。
 - [todo] すでにあるアイテムに、どのサービスのものかを画面で書き足せるようにする（コマンドでは foundation keep 名前 --method 方法 でできる）。
 - [todo] 本番に出るたびに、この機械と計算用の機械の CLI を上げる。
