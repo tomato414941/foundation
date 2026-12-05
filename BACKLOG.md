@@ -1,3 +1,3 @@
-- [waiting] support@foundationsystems.app の転送ルールを Cloudflare に設定し、テストメール（件名末尾 c9c309bf）が配信されたことを確認済み。受信箱に届いていますか？ 届けば Google Cloud の OAuth 同意画面に /privacy を登録して本番へ切り替えられます。
+- [waiting] Google Cloud の OAuth 同意画面に https://foundationsystems.app/privacy を登録して本番へ切り替え、Google 接続をつなぎ直す（support@foundationsystems.app への転送は確認済み）。切り替えが終わったら教えてください。
 - [todo] すでにあるアイテムに、どのサービスのものかを画面で書き足せるようにする（コマンドでは foundation keep 名前 --method 方法 でできる）。
 - [todo] 本番に出るたびに、この機械と計算用の機械の CLI を上げる。
