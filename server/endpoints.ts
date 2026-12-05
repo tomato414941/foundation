@@ -66,6 +66,7 @@ const summaries: Record<string, string> = {
   'PUT /api/resources/:id/custody': 'Save the sealed values of an item',
   'POST /api/contents': 'Start the content of a value too large for its item to carry, kept apart from it',
   'PUT /api/contents/:id/segments/:index': 'Put the next encrypted segment of a content, in order',
+  'DELETE /api/contents/:id': 'Cancel an upload that has not been saved to an item',
   'GET /api/contents/:id/segments/:index': 'Read an encrypted segment of a value kept apart from its item',
 
   'GET /api/catalog': 'List the services Foundation connects',

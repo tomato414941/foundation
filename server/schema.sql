@@ -94,6 +94,7 @@ CREATE TABLE value_contents (
   id uuid PRIMARY KEY,
   creator_id uuid NOT NULL,
   resource_id uuid REFERENCES resources(id) ON DELETE SET NULL,
+  replaces_id uuid,
   segments integer NOT NULL DEFAULT 0 CHECK (segments >= 0),
   last_bytes integer NOT NULL DEFAULT 0 CHECK (last_bytes >= 0),
   released_at timestamptz,
@@ -101,6 +102,23 @@ CREATE TABLE value_contents (
 );
 CREATE INDEX value_contents_resource ON value_contents(resource_id) WHERE resource_id IS NOT NULL;
 CREATE INDEX value_contents_unkept ON value_contents(created_at) WHERE resource_id IS NULL;
+CREATE INDEX value_contents_pending_creator ON value_contents(creator_id)
+  WHERE resource_id IS NULL AND released_at IS NULL;
+CREATE UNIQUE INDEX value_contents_pending_replacement ON value_contents(replaces_id)
+  WHERE resource_id IS NULL AND released_at IS NULL AND replaces_id IS NOT NULL;
+CREATE TABLE value_content_segments (
+  key text PRIMARY KEY,
+  content_id uuid REFERENCES value_contents(id) ON DELETE CASCADE,
+  segment_index integer NOT NULL CHECK (segment_index >= 0),
+  state text NOT NULL CHECK (state IN ('writing', 'stored', 'discarded')),
+  growth integer NOT NULL DEFAULT 0 CHECK (growth >= 0),
+  retry_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (content_id IS NOT NULL OR state = 'discarded')
+);
+CREATE INDEX value_content_segments_content ON value_content_segments(content_id);
+CREATE UNIQUE INDEX value_content_segments_writing ON value_content_segments(content_id) WHERE state = 'writing';
+CREATE UNIQUE INDEX value_content_segments_stored ON value_content_segments(content_id,segment_index) WHERE state = 'stored';
+CREATE INDEX value_content_segments_retry ON value_content_segments(retry_at,key) WHERE state <> 'stored';
 -- A content is released however its value stops keeping it: saved without it, or deleted with its item.
 CREATE FUNCTION release_content() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

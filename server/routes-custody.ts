@@ -17,8 +17,14 @@ export async function routesCustody(app: ApiApp, context: Context) {
     (_request, body, done) => done(null, body));
   const SegmentParams = C.IdParams.extend({ index: z.coerce.number().int().min(0).max(999_999) });
   app.post('/api/contents', {
-    schema: { body: z.object({}).strict(), response: { 201: z.object({ id: C.Id }) } },
-  }, async (request, reply) => reply.code(201).send(await contents.create(actor(request))));
+    schema: { body: z.object({ replaces: C.Id.optional() }).strict(), response: { 201: z.object({ id: C.Id }) } },
+  }, async (request, reply) => reply.code(201).send(await contents.create(actor(request), request.body.replaces)));
+  app.delete('/api/contents/:id', {
+    schema: { params: C.IdParams, response: { 204: z.null() } },
+  }, async (request, reply) => {
+    await contents.cancel(actor(request), request.params.id);
+    return reply.code(204).send(null);
+  });
   app.put('/api/contents/:id/segments/:index', {
     schema: { params: SegmentParams, response: { 200: C.Ok } },
   }, async request => {

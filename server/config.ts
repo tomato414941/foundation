@@ -16,6 +16,8 @@ const Environment = z.object({
   RESEND_API_KEY: z.string().default(''),
   FOUNDATION_MAIL_FROM: z.string().default(''),
   FOUNDATION_INCLUDED_STORAGE_BYTES: z.coerce.number().int().nonnegative().default(21_474_836_480),
+  FOUNDATION_PENDING_CONTENT_COUNT: z.coerce.number().int().nonnegative().default(64),
+  FOUNDATION_PENDING_CONTENT_BYTES: z.coerce.number().int().nonnegative().default(10 * 1024 ** 3),
   FOUNDATION_BUCKET: z.string().default(''),
   FOUNDATION_LOG_LEVEL: z
     .enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent'])

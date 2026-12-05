@@ -163,27 +163,38 @@ export class CustodyClient {
     }
     const given = values.flatMap(value => value.hidden && 'bytes' in value ? [value] : [])
       .sort((a, b) => sizeOf(b.bytes) - sizeOf(a.bytes));
+    const uploads: string[] = [];
     let rest = given.reduce((total, value) => total + sizeOf(value.bytes), 0);
-    for (const value of given) {
-      const size = sizeOf(value.bytes);
-      sizes.set(value.name, size);
-      if (carried + rest > contentLimit) sealings.push({ name: value.name, ...await this.keepApart(value.bytes) });
-      else {
-        sealings.push({ name: value.name, bytes: value.bytes instanceof Blob ? new Uint8Array(await value.bytes.arrayBuffer()) : value.bytes });
-        carried += size;
+    try {
+      for (const value of given) {
+        const size = sizeOf(value.bytes);
+        sizes.set(value.name, size);
+        if (carried + rest > contentLimit) {
+          const old = previous?.content.values.find(entry => entry.name === value.name)?.sealed;
+          const retained = values.some(entry => 'kept' in entry && entry.kept === value.name);
+          const replaces = !retained && old && 'content' in old ? old.content.id : undefined;
+          sealings.push({ name: value.name, ...await this.keepApart(value.bytes, uploads, replaces) });
+        } else {
+          sealings.push({ name: value.name, bytes: value.bytes instanceof Blob ? new Uint8Array(await value.bytes.arrayBuffer()) : value.bytes });
+          carried += size;
+        }
+        rest -= size;
       }
-      rest -= size;
+      const metadata = itemMetadata(values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: sizes.get(value.name)! } : value),
+        options);
+      return await this.write(target, name, recipients => sealValues(sealings, recipients, (previous?.content.revision ?? 0) + 1, metadata),
+        options);
+    } catch (error) {
+      await Promise.allSettled(uploads.map(id => this.api.json('/api/contents/' + id, { method: 'DELETE' })));
+      throw error;
     }
-    const metadata = itemMetadata(values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: sizes.get(value.name)! } : value),
-      options);
-    return this.write(target, name, recipients => sealValues(sealings, recipients, (previous?.content.revision ?? 0) + 1, metadata),
-      options);
   }
   // Keeps content too large for its item apart from it: encrypted here a segment at a time, under a content key of its
   // own, and put in order for the item to name. A segment whose put fails on the way is put again.
-  private async keepApart(source: Uint8Array | Blob) {
+  private async keepApart(source: Uint8Array | Blob, uploads: string[], replaces?: string) {
     const size = sizeOf(source), segments = segmentsFor(size), key = await newContentKey(), iv = crypto.getRandomValues(new Uint8Array(12));
-    const { id } = await this.api.json('/api/contents', { method: 'POST', body: {} }, z.object({ id: Id }));
+    const { id } = await this.api.json('/api/contents', { method: 'POST', body: replaces ? { replaces } : {} }, z.object({ id: Id }));
+    uploads.push(id);
     for (let index = 0; index < segments; index++) {
       const start = index * segmentBytes, end = Math.min(size, start + segmentBytes);
       const plain = source instanceof Blob ? new Uint8Array(await source.slice(start, end).arrayBuffer()) : source.subarray(start, end);

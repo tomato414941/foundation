@@ -588,6 +588,22 @@ const words: Record<string, [string, string]> = {
     '保存できる容量の上限に達しました。',
     'The available storage capacity has been reached.',
   ],
+  'errors.pending_content_limit': [
+    '保存前のアップロード件数が上限に達しました。先にいずれかを保存するか、取り消してください。',
+    'Finish or cancel one of your pending uploads before starting another.',
+  ],
+  'errors.pending_content_capacity': [
+    '保存前のアップロード容量が上限に達しました。先にいずれかを保存するか、取り消してください。',
+    'Finish or cancel one of your pending uploads to free space.',
+  ],
+  'errors.replacement_pending': [
+    'この値は差し替え中です。進行中のアップロードを先に保存するか、取り消してください。',
+    'An upload is already replacing this value. Finish or cancel it first.',
+  ],
+  'errors.content_busy': [
+    'ファイルをアップロード中です。終わってからもう一度お試しください。',
+    'Wait for the current segment upload before trying again.',
+  ],
   'errors.invalid_challenge': [
     'リンクの期限が切れているか、すでに使用されています。やり直してください。',
     'This link expired or was already used. Start again.',

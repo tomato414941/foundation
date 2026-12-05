@@ -81,7 +81,7 @@ export async function fixture(overrides: Record<string, string> = {}) {
     relations = new Relations(db, authorization, audit, principals, resources);
   const authentication = new Authentication(db, principals, authorization, audit, mailer, config),
     keyResets = new KeyResets(db, authorization, audit, config);
-  const contents = new Contents(resources, bucket, config.FOUNDATION_INCLUDED_STORAGE_BYTES), custody = new Custody(resources, relations, contents);
+  const contents = new Contents(resources, bucket, config), custody = new Custody(resources, relations, contents);
   principals.keySharing = new KeySharing(custody);
   async function person(name = 'Owner') {
     const identityKeys = await newIdentityKeys();

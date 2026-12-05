@@ -290,8 +290,8 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   const large = Buffer.alloc(1_500_000, 7);
   await f.keep(owner.actor, owner.actor.id, 'memo.md', 'an item that has the name already');
   // The database as it was: files kept readable in the bucket, under the keys their resources name.
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='024-values-kept-apart';
-    DROP TABLE value_contents; DROP FUNCTION release_content;
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('024-values-kept-apart','025-content-segments');
+    DROP TABLE value_content_segments; DROP TABLE value_contents; DROP FUNCTION release_content;
     ALTER TABLE resources ADD COLUMN private_data text;
     ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
     ALTER TABLE resources ADD CONSTRAINT resources_kind_check CHECK (kind IN ('item','service','method','object'));
@@ -320,7 +320,7 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   assert.equal(memo.kind, 'item');
   assert.equal(memo.name, 'memo.md (2)');
   assert.deepEqual(memo.data, { values: [{ name: 'value', hidden: true, bytes: small.byteLength }] });
-  const reader = { segment: async (id: string, index: number) => f.bucket.get('contents/' + id + '/' + index) };
+  const reader = { segment: async (id: string, index: number) => f.contents.segment(owner.actor, id, index) };
   for (const [index, file] of files.entries()) {
     const content = await f.custody.get(file.id);
     assert.deepEqual(Buffer.from(await openValue(content, 'value', owner.keys.privateKey, owner.keys.publicKey, reader)), file.bytes);

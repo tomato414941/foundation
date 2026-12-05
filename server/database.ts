@@ -15,17 +15,15 @@ import type { PoolClient, QueryResultRow } from 'pg';
 
 export type Queryable = Pick<pg.Pool, 'query'>;
 export const SchemaMigration = '001-foundation-schema';
-// The migrations a database in use applies on top of the schema it was made with, in order. Those every database in use
-// has applied are left out; a database made from the current schema is marked as having applied these.
-const SqlMigrations = ['012-ssh-records', '013-no-key-rotations', '014-server-decided-sealing', '015-no-payments', '016-no-request-links',
-  '017-ssh-connections'];
-// Migrations that read what the vault keeps encrypted, applied after those above, in order.
-const VaultMigrations = [['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
-  ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
-  ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart]] as const;
 // What a migration reaches beyond the database: the bucket stored content is kept in, and who may do what.
 export interface MigrationServices { bucket: Bucket; authorization: Authorization }
-const RequiredMigrations = [SchemaMigration, ...SqlMigrations, ...VaultMigrations.map(([name]) => name)];
+type Migration = [name: string, migrate?: (client: Queryable, vault: Vault, services: MigrationServices) => Promise<void | (() => Promise<void>)>];
+// Migrations apply in this order. An entry without a function runs the SQL file of that name.
+const Migrations: Migration[] = [['012-ssh-records'], ['013-no-key-rotations'], ['014-server-decided-sealing'], ['015-no-payments'],
+  ['016-no-request-links'], ['017-ssh-connections'], ['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
+  ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
+  ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart], ['025-content-segments']];
+const RequiredMigrations = [SchemaMigration, ...Migrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;
   constructor(url: string, options: { max?: number; schema?: string } = {}) {
@@ -52,17 +50,16 @@ export class Database {
         await client.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
         for (const name of RequiredMigrations) await client.query('INSERT INTO schema_migrations(name) VALUES($1) ON CONFLICT DO NOTHING', [name]);
       }
-      for (const name of SqlMigrations)
-        if (!await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [name], client)) {
-          await client.query(await readFile(new URL(`./migrations/${name}.sql`, import.meta.url), 'utf8'));
-          await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
-        }
-      for (const [name, migrate] of VaultMigrations)
-        if (!await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [name], client)) {
+      for (const [name, migrate] of Migrations) {
+        if (await this.one('SELECT 1 FROM schema_migrations WHERE name=$1', [name], client)) continue;
+        if (migrate) {
           const then = await migrate(client, await Vault.open(client, config), services);
           if (then) afterwards.push(then);
-          await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
+        } else {
+          await client.query(await readFile(new URL(`./migrations/${name}.sql`, import.meta.url), 'utf8'));
         }
+        await client.query('INSERT INTO schema_migrations(name) VALUES($1)', [name]);
+      }
     });
     for (const then of afterwards) await then();
   }

@@ -42,7 +42,7 @@ export async function createContext(config: Configuration, deps: Dependencies = 
   const authentication = new Authentication(db, principals, authorization, audit, mailer, config),
     keyResets = new KeyResets(db, authorization, audit, config);
   const catalog = await Catalog.load(resources, config);
-  const contents = new Contents(resources, bucket, config.FOUNDATION_INCLUDED_STORAGE_BYTES);
+  const contents = new Contents(resources, bucket, config);
   const custody = new Custody(resources, relations, contents),
     connectionOperations = new ConnectionOperations(custody),
     oauthRelays = new OAuthRelays(resources, custody, config.origin, () => operations);
