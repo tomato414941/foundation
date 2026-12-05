@@ -76,6 +76,36 @@ test('鍵で封じるアイテムの保存を、持ち主の端末はそのま�
   assert.equal(JSON.stringify(await f.context.vault.decrypt(row!.record, 'operation:' + id)).includes('owner-only-secret'), false);
 });
 
+test('UTF-8のBOMを含む隠し値は未変更のまま名前を変えても元のバイト列を保ち、表示へ切り替えてもBOMを落とさない', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const bomBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...encode('bom-secret\r\nline2\nline3\rline4')]);
+  const secondBytes = new Uint8Array([0xef, 0xbb, 0xbf, ...encode('second\nvalue\r\nend')]);
+  const created = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
+    name: 'BOM item', values: [{ name: 'first', hidden: true }, { name: 'second', hidden: true }] } },
+    { values: [{ name: 'first', value: new Blob([bomBytes]) }, { name: 'second', value: new Blob([secondBytes]) }] });
+  if (!('kind' in created) || created.kind !== 'saved') throw new Error('Expected an item.');
+  // Rename item and value names (including swapping two values) while keeping original sealed bytes.
+  const swapped = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
+    name: 'Renamed BOM item', resourceId: created.resource.id, version: created.resource.version,
+    values: [{ name: 'second', hidden: true }, { name: 'first', hidden: true }] } },
+    { values: [{ name: 'second', kept: 'first' }, { name: 'first', kept: 'second' }] });
+  if (!('kind' in swapped) || swapped.kind !== 'saved') throw new Error('Expected an item.');
+  const afterSwap = (await f.client.read(created.resource.id)).content;
+  assert.deepEqual((await f.client.itemValue(afterSwap, 'second')).bytes, bomBytes);
+  assert.deepEqual((await f.client.itemValue(afterSwap, 'first')).bytes, secondBytes);
+  // Rename a single value and switch it to shown, then back to hidden without losing BOM or mixed line endings.
+  const shown = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
+    name: 'Renamed BOM item', resourceId: swapped.resource.id, version: swapped.resource.version,
+    values: [{ name: 'renamed', hidden: false }] } }, { values: [{ name: 'renamed', kept: 'second' }] });
+  if (!('kind' in shown) || shown.kind !== 'saved') throw new Error('Expected an item.');
+  assert.deepEqual(shown.resource.data, { values: [{ name: 'renamed', hidden: false, text: '\ufeffbom-secret\r\nline2\nline3\rline4' }] });
+  const hiddenAgain = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
+    name: 'Renamed BOM item', resourceId: shown.resource.id, version: shown.resource.version,
+    values: [{ name: 'renamed', hidden: true }] } }, { values: [{ name: 'renamed', kept: 'renamed' }] });
+  if (!('kind' in hiddenAgain) || hiddenAgain.kind !== 'saved') throw new Error('Expected an item.');
+  assert.deepEqual((await f.client.itemValue((await f.client.read(created.resource.id)).content, 'renamed')).bytes, bomBytes);
+});
+
 test('依頼でOVHのIDとSecretを暗号化して保存し、アプリの保存を持ち主の操作として行ってから接続を記録する', async t => {
   const f = await flowFixture(); t.after(f.close);
   const sender = f.api(f.stranger.token);

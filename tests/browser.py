@@ -834,6 +834,51 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(Path(download.value.path()).read_bytes(), content)
         receiver.screenshot(path=str(ARTIFACTS / "item-file-received-ja.png"), full_page=True)
 
+    def test_UTF8のBOM付き隠し値を持つアイテムの名前だけ変更しても元のバイト列を保つ(self):
+        page, owner = self.passkey_account("BOM owner")
+        content = b"\xef\xbb\xbfbom-line1\r\nbom-line2\nbom-line3\rbom-line4"
+        page.goto(f"{ORIGIN}/p/{owner['id']}/items/new")
+        page.get_by_role("textbox", name="名前", exact=True).fill("bom.txt")
+        page.locator('input[name="valueFile:0"]').set_input_files({"name": "bom.txt", "mimeType": "text/plain", "buffer": content})
+        page.get_by_role("button", name="作成", exact=True).click()
+        expect(page.get_by_role("heading", name="bom.txt", exact=True)).to_be_visible()
+        # Rename item and value name without editing the value text.
+        page.get_by_role("link", name="編集", exact=True).click()
+        expect(page.get_by_role("heading", name="bom.txtを編集", exact=True)).to_be_visible()
+        page.get_by_role("textbox", name="名前", exact=True).fill("renamed-bom.txt")
+        page.get_by_role("textbox", name="値の名前", exact=True).fill("payload")
+        page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txt", exact=True)).to_be_visible()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="ダウンロード", exact=True).click()
+        self.assertEqual(Path(download.value.path()).read_bytes(), content)
+        # Toggle hidden -> shown -> hidden without editing text.
+        page.get_by_role("link", name="編集", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txtを編集", exact=True)).to_be_visible()
+        page.get_by_role("checkbox", name="隠す", exact=True).click()
+        page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txt", exact=True)).to_be_visible()
+        page.get_by_role("link", name="編集", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txtを編集", exact=True)).to_be_visible()
+        page.get_by_role("checkbox", name="隠す", exact=True).click()
+        page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txt", exact=True)).to_be_visible()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="ダウンロード", exact=True).click()
+        self.assertEqual(Path(download.value.path()).read_bytes(), content)
+        # Edit the textarea and revert back to its initial displayed text before saving.
+        page.get_by_role("link", name="編集", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txtを編集", exact=True)).to_be_visible()
+        box = page.get_by_role("textbox", name="値", exact=True)
+        initial = box.input_value()
+        box.fill("temporary edit")
+        box.fill(initial)
+        page.get_by_role("button", name="保存", exact=True).click()
+        expect(page.get_by_role("heading", name="renamed-bom.txt", exact=True)).to_be_visible()
+        with page.expect_download() as download:
+            page.get_by_role("button", name="ダウンロード", exact=True).click()
+        self.assertEqual(Path(download.value.path()).read_bytes(), content)
+
     def test_譲渡の依頼を拒否または取り下げると所有者を保ち結果を表示する(self):
         sender, owner = self.passkey_account("Declining transfer sender")
         receiver, recipient = self.passkey_account("Declining transfer recipient")

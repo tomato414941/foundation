@@ -71,8 +71,8 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
       ? api('/resources/shared', { signal: request.signal }, listOf(Resource))
       : null,
   ]);
-  // The values of an item as its form shows them: a hidden one that is not text is kept as it is unless replaced.
-  let itemValues: Array<{ name: string; hidden: boolean; text: string; binary: boolean }> = [];
+  // The values of an item as its form shows them: an existing value is kept as stored unless edited or replaced.
+  let itemValues: Array<{ name: string; originalName?: string; hidden: boolean; text: string; binary: boolean; keep: boolean }> = [];
   let appMaterial: ReturnType<typeof AppMaterial.parse> | null = null;
   let pinnedMethod: CatalogConnectionMethod | null = null;
   let connection: ReturnType<typeof connectionInitialValues> | undefined;
@@ -97,12 +97,12 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     const client = await custodyClient(sessionData.principal!.id), saved = replaced ? null : await client.read(resource.id);
     // A value kept apart from the item is a file too large to show.
     itemValues = await Promise.all(resource.data.values.map(async value => {
-      if (!value.hidden) return { name: value.name, hidden: false, text: value.text, binary: false };
+      if (!value.hidden) return { name: value.name, originalName: value.name, hidden: false, text: value.text, binary: false, keep: true };
       const sealed = saved?.content.values.find(entry => entry.name === value.name)?.sealed;
-      if (!saved || !sealed) return { name: value.name, hidden: true, text: '', binary: false };
-      if ('content' in sealed) return { name: value.name, hidden: true, text: '', binary: true };
-      try { return { name: value.name, hidden: true, text: new TextDecoder('utf-8', { fatal: true }).decode(await client.value(saved.content, value.name)), binary: false }; }
-      catch { return { name: value.name, hidden: true, text: '', binary: true }; }
+      if (!saved || !sealed) return { name: value.name, hidden: true, text: '', binary: false, keep: false };
+      if ('content' in sealed) return { name: value.name, originalName: value.name, hidden: true, text: '', binary: true, keep: true };
+      try { return { name: value.name, originalName: value.name, hidden: true, text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await client.value(saved.content, value.name)), binary: false, keep: true }; }
+      catch { return { name: value.name, originalName: value.name, hidden: true, text: '', binary: true, keep: true }; }
     }));
   }
   return {
@@ -167,11 +167,14 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
       const client = await operationClient();
       // Each value is entered as text or read from a file, which is read a segment at a time when it is large. One with
       // neither keeps what it held.
-      const values: Array<{ name: string; hidden: boolean }> = [], material: Array<{ name: string; value: string | Blob }> = [];
+      const values: Array<{ name: string; hidden: boolean }> = [];
+      const material: Array<{ name: string; value: string | Blob } | { name: string; kept: string }> = [];
       for (let index = 0; index < Number(formText(form, 'valueCount')); index++) {
-        const valueName = formText(form, 'valueName:' + index), file = form.get('valueFile:' + index), text = form.get('valueText:' + index);
+        const valueName = formText(form, 'valueName:' + index), originalName = formText(form, 'valueOriginalName:' + index);
+        const file = form.get('valueFile:' + index), text = form.get('valueText:' + index);
         values.push({ name: valueName, hidden: form.get('valueHidden:' + index) === 'true' });
         if (file instanceof File && file.name) material.push({ name: valueName, value: file });
+        else if (form.get('valueKeep:' + index) === 'true' && originalName) material.push({ name: valueName, kept: originalName });
         else if (typeof text === 'string') material.push({ name: valueName, value: text });
       }
       const result = await client.perform({ name: 'item.save', input: { ownerId: owner, name,
@@ -258,7 +261,11 @@ function FormPage() {
   );
   const method = eligibleMethods.find((item) => item.id === methodId) ?? data.pinnedMethod ?? undefined;
   const [values, setValues] = useState(() => (data.itemValues.length ? data.itemValues
-    : [{ name: 'value', hidden: true, text: '', binary: false }]).map((value, key) => ({ ...value, key })));
+    : [{ name: 'value', hidden: true, text: '', binary: false, keep: false }]).map((value, key) => ({
+      ...value,
+      initialText: value.text.replace(/\r\n?/g, '\n'),
+      key,
+    })));
   const matchingApps = data.apps.filter(
     (item) => applicationOf(item)?.methodId === methodId && item.permissions.includes('reveal'),
   );
@@ -341,12 +348,18 @@ function FormPage() {
                   <p className="text-sm leading-relaxed text-muted-foreground">{t('valueHiddenHelp')}</p>
                   {values.map((value, index) => (
                     <fieldset key={value.key} className="grid min-w-0 gap-4 border-t pt-4">
+                      <input type="hidden" name={'valueKeep:' + index} value={String(value.keep)} />
+                      {value.originalName && <input type="hidden" name={'valueOriginalName:' + index} value={value.originalName} />}
                       <InputField name={'valueName:' + index} label={t('valueName')} defaultValue={value.name}
                         readOnly={value.binary} required maxLength={100} autoComplete="off" />
                       {value.binary
                         ? <p className="text-sm leading-relaxed text-muted-foreground">{t('valueNotText')}</p>
                         : <TextareaField name={'valueText:' + index} label={t('value')} defaultValue={value.text}
-                            autoComplete="off" rows={3} spellCheck={false} />}
+                            autoComplete="off" rows={3} spellCheck={false}
+                            onChange={event => {
+                              const next = Boolean(value.originalName) && event.currentTarget.value === value.initialText;
+                              if (next !== value.keep) setValues(current => current.map(entry => entry.key === value.key ? { ...entry, keep: next } : entry));
+                            }} />}
                       <InputField type="file" name={'valueFile:' + index} label={t('valueFile')} />
                       <input type="hidden" name={'valueHidden:' + index} value={String(value.hidden)} />
                       <CheckboxField label={t('valueHidden')} checked={value.hidden}
@@ -363,7 +376,7 @@ function FormPage() {
                   ))}
                   <div className="border-t pt-4">
                     <Button type="button" variant="outline" disabled={values.length >= 32}
-                      onClick={() => setValues([...values, { name: '', hidden: true, text: '', binary: false,
+                      onClick={() => setValues([...values, { name: '', hidden: true, text: '', initialText: '', binary: false, keep: false,
                         key: Math.max(...values.map(entry => entry.key)) + 1 }])}>
                       {t('addValue')}
                     </Button>

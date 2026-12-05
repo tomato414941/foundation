@@ -5,7 +5,7 @@ import type { ItemValueInput } from '../client.js';
 import { encode } from '../encryption.js';
 import type { KeyholderClient, KeyholderOperation } from './types.js';
 
-const text = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+const text = (bytes: Uint8Array) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
 export function itemOperation(client: KeyholderClient): KeyholderOperation {
   return { continue: async (plan, material) => {
     const destination = ItemSave.parse(plan.input);
@@ -16,14 +16,17 @@ export function itemOperation(client: KeyholderClient): KeyholderOperation {
     const held = previous ? ItemData.parse(previous.content.metadata).values : [];
     const values: ItemValueInput[] = [];
     for (const { name, hidden } of destination.values) {
-      const given = material.values?.find(entry => entry.name === name)?.value, before = held.find(entry => entry.name === name);
+      const entry = material.values?.find(item => item.name === name);
+      const source = entry && 'kept' in entry ? entry.kept : name;
+      const given = entry && 'value' in entry ? entry.value : undefined;
+      const before = held.find(item => item.name === source);
       if (given === undefined && !before) throw new Error('Enter the value named ' + name + '.');
       if (hidden) {
-        values.push(given === undefined ? before!.hidden ? { name, hidden, kept: name } : { name, hidden, bytes: encode(before!.text) }
+        values.push(given === undefined ? before!.hidden ? { name, hidden, kept: before!.name } : { name, hidden, bytes: encode(before!.text) }
           : { name, hidden, bytes: typeof given === 'string' ? encode(given) : given });
         continue;
       }
-      const value = given ?? (before!.hidden ? previous!.opens ? await client.custody.value(previous!.content, name) : undefined : before!.text);
+      const value = given ?? (before!.hidden ? previous!.opens ? await client.custody.value(previous!.content, before!.name) : undefined : before!.text);
       if (value === undefined) throw new Error('Enter the value named ' + name + '.');
       if (value instanceof Blob) throw new Error('Show only a value that is text: ' + name + '.');
       try { values.push({ name, hidden, text: typeof value === 'string' ? value : text(value) }); }
