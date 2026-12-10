@@ -1,0 +1,31 @@
+{
+  "id": "npm",
+  "name": "npm",
+  "api": "https://registry.npmjs.org",
+  "docs": "https://docs.npmjs.com/about-access-tokens",
+  "console": "https://www.npmjs.com/settings/~/tokens",
+  "methods": {
+    "token": {
+      "name": "npm · Enter access token",
+      "kind": "token",
+      "docs": "https://docs.npmjs.com/creating-and-viewing-access-tokens",
+      "console": "https://www.npmjs.com/settings/~/tokens",
+      "config": {
+        "fields": [
+          {
+            "name": "token",
+            "label": "Access token",
+            "secret": true,
+            "pattern": "^\\S+$",
+            "note": "Create a granular access token in Access Tokens with only the packages, scopes, permissions, and expiration you need."
+          }
+        ],
+        "outputs": {
+          "NPM_TOKEN": "/token",
+          "NODE_AUTH_TOKEN": "/token"
+        },
+        "hint": "Use NPM_TOKEN or NODE_AUTH_TOKEN in .npmrc (for example, //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}) when installing private packages or publishing to the npm registry."
+      }
+    }
+  }
+}

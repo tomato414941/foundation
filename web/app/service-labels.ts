@@ -120,6 +120,9 @@ export const serviceLabels: Record<string, string> = {
   'microsoft.oauth.tenant.note':
     '組織のアカウントだけに限るときに、テナントIDを入れます。空なら個人と組織の両方のアカウントで使えます。',
   'netlify.token.token.label': 'Personal access token',
+  'npm.token.token.label': 'アクセストークン',
+  'npm.token.token.note':
+    'npm の「Access Tokens」で、必要なパッケージ・スコープ・権限・有効期限だけを持つ Granular Access Token を作成してください。',
   'notion.token.token.label': '内部インテグレーションのシークレット',
   'openrouter.token.token.label': 'APIキー',
   'runpod.token.token.label': 'APIキー',
@@ -171,4 +174,10 @@ export const serviceLabels: Record<string, string> = {
   'zendesk.token.subdomain.placeholder': 'example（example.zendesk.com の場合）',
   'zendesk.token.email.label': 'Zendeskのメールアドレス',
   'zendesk.token.token.label': 'APIトークン',
+  'zhipu.token.platform.label': 'プラットフォーム',
+  'zhipu.token.platform.zai.label': 'Z.ai（グローバル）',
+  'zhipu.token.platform.bigmodel.label': 'BigModel（中国本土）',
+  'zhipu.token.token.label': 'APIキー',
+  'zhipu.token.token.note':
+    '選んだプラットフォーム（Z.ai または BigModel）で発行したAPIキーを入力してください。Model API と GLM Coding Plan のキーは別々に管理されます。',
 };

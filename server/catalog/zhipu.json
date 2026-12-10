@@ -1,0 +1,117 @@
+{
+  "id": "zhipu",
+  "name": "Zhipu",
+  "docs": "https://docs.z.ai/guides/overview/quick-start",
+  "console": "https://z.ai/manage-apikey/apikey-list",
+  "targets": [
+    {
+      "id": "api",
+      "name": "Model API",
+      "methods": ["api_key"]
+    },
+    {
+      "id": "coding-plan",
+      "name": "GLM Coding Plan",
+      "methods": ["coding_plan"]
+    }
+  ],
+  "methods": {
+    "api_key": {
+      "name": "Zhipu · Enter API key",
+      "kind": "token",
+      "docs": "https://docs.z.ai/guides/overview/quick-start",
+      "console": "{+consoleUrl}",
+      "config": {
+        "fields": [
+          {
+            "name": "platform",
+            "label": "Platform",
+            "secret": false,
+            "required": true,
+            "choices": [
+              {
+                "value": "zai",
+                "label": "Z.ai (Global)",
+                "values": {
+                  "apiBaseUrl": "https://api.z.ai/api/paas/v4",
+                  "consoleUrl": "https://z.ai/manage-apikey/apikey-list"
+                }
+              },
+              {
+                "value": "bigmodel",
+                "label": "BigModel (China)",
+                "values": {
+                  "apiBaseUrl": "https://open.bigmodel.cn/api/paas/v4",
+                  "consoleUrl": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys"
+                }
+              }
+            ]
+          },
+          {
+            "name": "token",
+            "label": "API key",
+            "secret": true,
+            "pattern": "^\\S+$",
+            "note": "Enter an API key issued on the selected platform (Z.ai or BigModel). Model API and GLM Coding Plan keys are managed separately."
+          }
+        ],
+        "outputs": {
+          "ZHIPU_API_KEY": "/token",
+          "ZAI_API_KEY": "/token",
+          "ZHIPU_API_BASE_URL": "/apiBaseUrl"
+        },
+        "hint": "Use ZHIPU_API_KEY or ZAI_API_KEY as a Bearer token against ZHIPU_API_BASE_URL (OpenAI-compatible Model API for the selected platform)."
+      }
+    },
+    "coding_plan": {
+      "name": "Zhipu Coding Plan · Enter API key",
+      "kind": "token",
+      "docs": "https://docs.z.ai/devpack/overview",
+      "console": "{+consoleUrl}",
+      "config": {
+        "fields": [
+          {
+            "name": "platform",
+            "label": "Platform",
+            "secret": false,
+            "required": true,
+            "choices": [
+              {
+                "value": "zai",
+                "label": "Z.ai (Global)",
+                "values": {
+                  "apiBaseUrl": "https://api.z.ai/api/coding/paas/v4",
+                  "anthropicBaseUrl": "https://api.z.ai/api/anthropic",
+                  "consoleUrl": "https://z.ai/manage-apikey/apikey-list"
+                }
+              },
+              {
+                "value": "bigmodel",
+                "label": "BigModel (China)",
+                "values": {
+                  "apiBaseUrl": "https://open.bigmodel.cn/api/coding/paas/v4",
+                  "anthropicBaseUrl": "https://open.bigmodel.cn/api/anthropic",
+                  "consoleUrl": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys"
+                }
+              }
+            ]
+          },
+          {
+            "name": "token",
+            "label": "API key",
+            "secret": true,
+            "pattern": "^\\S+$",
+            "note": "Enter a GLM Coding Plan API key issued on the selected platform (Z.ai or BigModel). Model API and GLM Coding Plan keys are managed separately."
+          }
+        ],
+        "outputs": {
+          "ZHIPU_API_KEY": "/token",
+          "ZAI_API_KEY": "/token",
+          "ZHIPU_API_BASE_URL": "/apiBaseUrl",
+          "ZHIPU_ANTHROPIC_BASE_URL": "/anthropicBaseUrl"
+        },
+        "hint": "Use ZHIPU_API_KEY or ZAI_API_KEY with ZHIPU_API_BASE_URL (OpenAI-compatible) or ZHIPU_ANTHROPIC_BASE_URL (Anthropic-compatible, e.g. ANTHROPIC_BASE_URL and ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN)."
+      }
+    }
+  }
+}
