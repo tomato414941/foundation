@@ -489,15 +489,19 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   const used = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: connection.id, output: 'RENDER_API_KEY' } }]),
     '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
   assert.deepEqual([used.code, used.stdout], [0, '21']);
-  // Values kept without a service are used with a method of one once the item names it.
-  const plain = JSON.parse((await c.run(['keep', 'Render second', '--hidden', 'token=render-plain-secret'])).stdout);
-  assert.equal(plain.data.method, undefined);
-  const named = await c.run(['keep', 'Render second', '--method', 'render:token']);
-  assert.equal(named.code, 0, named.stderr);
-  assert.deepEqual([JSON.parse(named.stdout).id, JSON.parse(named.stdout).data.connection.outputs], [plain.id, ['RENDER_API_KEY']]);
-  const given = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: plain.id, output: 'RENDER_API_KEY' } }]),
+  // Values kept for a service method are created with --method; an existing plain item keeps its kind.
+  const entered = await c.run(['keep', 'Render second', '--method', 'render:token', '--hidden', 'token=render-entered-secret']);
+  assert.equal(entered.code, 0, entered.stderr);
+  const created = JSON.parse(entered.stdout);
+  assert.deepEqual([created.data.method, created.data.connection.outputs], ['render:token', ['RENDER_API_KEY']]);
+  const given = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: created.id, output: 'RENDER_API_KEY' } }]),
     '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
-  assert.deepEqual([given.code, given.stdout], [0, '19']);
+  assert.deepEqual([given.code, given.stdout], [0, '21']);
+  const plain = JSON.parse((await c.run(['keep', 'Render plain', '--hidden', 'token=render-plain-secret'])).stdout);
+  assert.equal(plain.data.method, undefined);
+  const refused = await c.run(['keep', 'Render plain', '--method', 'render:token']);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /connection|values it was made as/);
 });
 
 // The owner holds a GitHub connection made in a browser, with the permissions GitHub reported granting.

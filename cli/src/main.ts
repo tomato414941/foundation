@@ -380,12 +380,14 @@ async function keep(client: Client, args: Arguments, owner: string) {
   if (!given.length && !args.values.method) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
   if (new Set(given.map(value => value.name)).size !== given.length) throw new Error('Give each value of the item once.');
   // The values go into the item of that name that keeps values: not one that is an application, or holds a connection
-  // whose tokens Foundation keeps.
-  let existing: ItemView | undefined;
+  // whose tokens Foundation keeps. Prefer an item of the same kind when both share a name.
+  const candidates: ItemView[] = [];
   for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
-    if (item.kind === 'item' && item.name === name && !item.data.application && (item.data.method || !item.data.connection)) {
-      existing = item; break;
-    }
+    if (item.kind === 'item' && item.name === name && !item.data.application && (item.data.method || !item.data.connection))
+      candidates.push(item);
+  const existing = args.values.method
+    ? (candidates.find(item => item.data.method) ?? candidates[0])
+    : (candidates.find(item => !item.data.method) ?? candidates[0]);
   // The values are sealed on this machine for everyone Foundation lists as able to open the item. A hidden value the
   // item holds and is not given again stays as it is sealed, which takes this machine being able to open it.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;

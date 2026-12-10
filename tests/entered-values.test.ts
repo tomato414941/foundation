@@ -45,26 +45,35 @@ test('文書の中のアカウントを、見せる値として持つ', async t 
   assert.equal(item.data.connection?.account, 'robot@example-project.iam.gserviceaccount.com');
 });
 
-test('入力した値を持つアイテムは、方法の秘密の値を見せる値にせず、値を入力する方法だけを名指す', async t => {
+test('入力した値を持つ接続は、方法が決めた項目と秘密・公開の別と必須項目を守り、あとから種類を変えない', async t => {
   const f = await flowFixture(); t.after(f.close);
   const recipients = await f.client.recipients({ id: crypto.randomUUID(), ownerId: f.owner.actor.id }, false);
-  const put = async (method: string, values: Array<{ name: string; hidden: boolean; text: string }>) => {
-    const id = crypto.randomUUID(), hidden = values.filter(value => value.hidden);
-    const content = await sealValues(hidden.map(value => ({ name: value.name, bytes: encode(value.text) })), recipients, 1,
-      { method, values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: encode(value.text).byteLength }
+  const put = async (method: string | undefined, values: Array<{ name: string; hidden: boolean; text: string }>,
+    existing?: { id: string; version: number; revision: number }) => {
+    const id = existing?.id ?? crypto.randomUUID(), hidden = values.filter(value => value.hidden);
+    const content = await sealValues(hidden.map(value => ({ name: value.name, bytes: encode(value.text) })), recipients,
+      (existing?.revision ?? 0) + 1,
+      { ...(method ? { method } : {}), values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: encode(value.text).byteLength }
         : { name: value.name, hidden: false, text: value.text }) });
     return f.client.api.json('/api/resources/' + id + '/custody', { method: 'PUT',
-      body: { id, name: 'Entered by hand', ownerId: f.owner.actor.id, content } }, ItemResource);
+      body: { id, name: 'Entered by hand', ownerId: f.owner.actor.id, content,
+        ...(existing ? { version: existing.version } : {}) } }, ItemResource);
   };
   await assert.rejects(put('openai:api_key', [{ name: 'token', hidden: false, text: 'sk-shown' }]), { code: 'invalid_metadata' });
+  await assert.rejects(put('openai:api_key', [{ name: 'token', hidden: true, text: 'sk-hidden' }, { name: 'projectId', hidden: true, text: 'proj_hidden' }]), { code: 'invalid_metadata' });
+  await assert.rejects(put('openai:api_key', [{ name: 'projectId', hidden: false, text: 'proj_only' }]), { code: 'missing_field' });
+  await assert.rejects(put('openai:api_key', [{ name: 'token', hidden: true, text: 'sk-hidden' }, { name: 'note', hidden: false, text: 'for tests' }]), { code: 'invalid_metadata' });
   await assert.rejects(put('github:oauth', [{ name: 'token', hidden: true, text: 'sk-hidden' }]), { code: 'wrong_method' });
   await assert.rejects(put('no:such-method', [{ name: 'token', hidden: true, text: 'sk-hidden' }]), { code: 'wrong_method' });
-  // Values of names the method does not ask for are kept with it, and a command takes them by name.
-  const kept = await put('openai:api_key', [{ name: 'token', hidden: true, text: 'sk-hidden' }, { name: 'note', hidden: false, text: 'for tests' }]);
+  const kept = await put('openai:api_key', [{ name: 'token', hidden: true, text: 'sk-hidden' }, { name: 'projectId', hidden: false, text: 'proj_dev' }]);
   assert.equal(kept.data.connection?.methodId, 'openai:api_key');
-  assert.deepEqual((await f.inputs([{ name: 'KEY', source: { id: kept.id, output: 'OPENAI_API_KEY' } },
-    { name: 'NOTE', source: { id: kept.id, output: 'note' } }])).environment, { KEY: 'sk-hidden', NOTE: 'for tests' });
   assert.equal(decode((await f.client.itemValue((await f.client.read(kept.id)).content, 'token')).bytes), 'sk-hidden');
+  // An existing entered connection stays a connection, and an existing plain item stays plain values.
+  await assert.rejects(put(undefined, [{ name: 'token', hidden: true, text: 'sk-hidden' }],
+    { id: kept.id, version: kept.version, revision: 1 }), { code: 'wrong_resource' });
+  const plain = await put(undefined, [{ name: 'token', hidden: true, text: 'plain-secret' }]);
+  await assert.rejects(put('openai:api_key', [{ name: 'token', hidden: true, text: 'plain-secret' }],
+    { id: plain.id, version: plain.version, revision: 1 }), { code: 'wrong_resource' });
 });
 
 test('方法の既定値がある項目の値を持たないアイテムは、既定値を値として持つアイテムと同じ出力を渡す', async t => {

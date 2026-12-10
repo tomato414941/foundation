@@ -5,7 +5,7 @@ import { ApplicationMetadata, CatalogMethod, ConnectionMetadata, Id, ItemData, R
   listOf } from './contracts.js';
 import type { ItemMetadata, MethodDescription, PublicEncryptionKey, ResourceView } from './contracts.js';
 import { catalogDefinition } from './connection-methods.js';
-import { AppMaterial, accountValue, fieldConnection, fieldValues, keepsFields, openConnection } from './connections.js';
+import { AppMaterial, fieldConnection, fieldValues, openConnection } from './connections.js';
 import type { ConnectionState } from './connections.js';
 import type { ConnectionLabels } from './connections.js';
 import { contentLimit, keptValue, openPieces, openValue, resealItem, sealValues, sealedFor, segmentsFor } from './custody.js';
@@ -216,19 +216,10 @@ export class CustodyClient {
       commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
     return this.saveItem(target, name, [{ name: connectionValue, hidden: true, bytes }], { ...options, connection });
   }
-  // Saves what was entered for a method that keeps fields, as the values of an item that names the method. Values the
-  // item keeps besides the method's fields stay with it, when this device can open it.
-  async saveFields(target: ItemTarget, name: string, state: ConnectionState,
+  // Saves what was entered for a method that keeps fields, as the values of an item that names the method.
+  saveFields(target: ItemTarget, name: string, state: ConnectionState,
     options: { previous?: Saved; commit?: (write: z.infer<typeof ProtectedWrite>) => Promise<ResourceView> } = {}) {
-    const values: ItemValueInput[] = fieldValues(state), { previous } = options;
-    if (previous && keepsFields(state.method) && ItemData.parse(previous.content.metadata).method &&
-      await sealedFor(previous.content, this.keys.publicKey)) {
-      const fields = state.method.config.fields;
-      for (const value of ItemData.parse(previous.content.metadata).values)
-        if (value.name !== accountValue && !fields.some(field => field.name === value.name))
-          values.push(value.hidden ? { name: value.name, hidden: true, kept: value.name } : value);
-    }
-    return this.saveItem(target, name, values, { ...options, method: state.methodId });
+    return this.saveItem(target, name, fieldValues(state), { ...options, method: state.methodId });
   }
   // Saves the item that is an application: its credentials are the item's one hidden value.
   saveApplication(target: ItemTarget, name: string, bytes: Uint8Array, application: z.infer<typeof ApplicationMetadata>,

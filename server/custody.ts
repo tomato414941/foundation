@@ -6,8 +6,9 @@ import type { SealedItemValue } from '../shared/custody.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
 import { Id, ItemData, standingOf } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
-import { keepsFields } from '../shared/connections.js';
+import { accountValue, keepsFields } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
+import { ConnectionFieldError, activeConnectionField, publicConnectionFields } from '../shared/connection-fields.js';
 import type { Relations } from './relations.js';
 import type { Contents } from './contents.js';
 import { fail } from './errors.js';
@@ -59,13 +60,40 @@ export class Custody {
     return content.values.flatMap(entry => 'content' in entry.sealed ? [{ ...entry.sealed.content,
       bytes: metadata.values.flatMap(value => value.hidden && value.name === entry.name ? [value.bytes] : [])[0]! }] : []);
   }
-  // Values entered for a method are the method's fields: one the method keeps secret stays hidden.
+  // Values entered for a method are the method's fields: secret ones stay hidden, visible ones stay shown and valid,
+  // and every active required field without a default is present.
   private async entered(metadata: ItemMetadata, connection: Queryable) {
     if (!metadata.method) return;
     const method = await this.resources.connectionMethod?.(metadata.method, connection);
     if (!method || !keepsFields(method)) fail(400, 'wrong_method', 'Name a method that takes the values entered for it.');
-    if (metadata.values.some(value => !value.hidden && method.config.fields.some(field => field.name === value.name && field.secret !== false)))
-      fail(400, 'invalid_metadata', 'Keep the secret fields of the method as hidden values.');
+    const fields = method.config.fields, hasAccount = method.kind === 'token' && Boolean(method.config.account);
+    const shown: Record<string, string> = {};
+    for (const value of metadata.values) {
+      const field = fields.find(entry => entry.name === value.name);
+      if (!field) {
+        if (hasAccount && value.name === accountValue && !value.hidden && value.text.length > 0) continue;
+        fail(400, 'invalid_metadata', 'Keep only the fields declared by this method.');
+      }
+      if (field.secret !== false && !value.hidden) fail(400, 'invalid_metadata', 'Keep the secret fields of the method as hidden values.');
+      if (field.secret === false && value.hidden) fail(400, 'invalid_metadata', 'Keep the visible fields of the method as shown values.');
+      if (!value.hidden) shown[value.name] = value.text;
+    }
+    try { publicConnectionFields(fields, shown); }
+    catch (error) { if (error instanceof ConnectionFieldError) fail(400, error.code, error.message); throw error; }
+    const effective: Record<string, string> = { ...shown };
+    for (const field of fields) if (effective[field.name] === undefined && field.defaultValue !== undefined)
+      effective[field.name] = field.defaultValue;
+    for (const field of fields) {
+      if (!activeConnectionField(field, effective)) {
+        if (metadata.values.some(value => value.name === field.name))
+          fail(400, 'invalid_metadata', 'Remove fields that do not apply to the chosen service settings.');
+        continue;
+      }
+      if (field.required === false || field.defaultValue !== undefined) continue;
+      const value = metadata.values.find(entry => entry.name === field.name);
+      if (!value || (value.hidden ? value.bytes === 0 : value.text.length === 0))
+        fail(400, 'missing_field', 'Complete the required service fields.');
+    }
   }
   // An item uses the method its values were entered for; a connection its method, and the application it was made with;
   // an application its method.
@@ -180,8 +208,9 @@ export class Custody {
       if (current) {
         // What an item is to a service is decided when it is made. One that reaches a service goes on reaching one:
         // whether it keeps what was entered for its method or the tokens Foundation keeps follows the method.
-        const reaches = (data: { method?: unknown; connection?: unknown }) => data.method !== undefined || data.connection !== undefined;
-        if (current.kind !== 'item' || standingOf(current.data) !== standingOf(metadata) && !(reaches(current.data) && reaches(metadata)))
+        const kindOf = (data: { method?: unknown; connection?: unknown; application?: unknown }) =>
+          data.method !== undefined || data.connection !== undefined ? 'connection' : standingOf(data);
+        if (current.kind !== 'item' || kindOf(current.data) !== kindOf(metadata))
           fail(400, 'wrong_resource', 'Keep an item as the connection, the application or the values it was made as.');
         await this.resources.authorization.requireResource(actor, current, to ? 'transfer' : 'update', connection);
         if (!to && current.owner_id !== input.ownerId)
