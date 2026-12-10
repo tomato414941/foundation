@@ -9,6 +9,7 @@ import { migrateOneKind } from './migrations/021-one-kind.js';
 import { migrateNames } from './migrations/022-names.js';
 import { migrateEnteredValues } from './migrations/023-entered-values.js';
 import { migrateValuesKeptApart } from './migrations/024-values-kept-apart.js';
+import { migrateItemKinds } from './migrations/026-item-kinds.js';
 import { Authorization } from './authorization.js';
 import type { Bucket } from './contents.js';
 import type { PoolClient, QueryResultRow } from 'pg';
@@ -22,7 +23,8 @@ type Migration = [name: string, migrate?: (client: Queryable, vault: Vault, serv
 const Migrations: Migration[] = [['012-ssh-records'], ['013-no-key-rotations'], ['014-server-decided-sealing'], ['015-no-payments'],
   ['016-no-request-links'], ['017-ssh-connections'], ['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
   ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
-  ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart], ['025-content-segments']];
+  ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart], ['025-content-segments'],
+  ['026-item-kinds', migrateItemKinds]];
 const RequiredMigrations = [SchemaMigration, ...Migrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;

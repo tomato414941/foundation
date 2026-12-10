@@ -11,7 +11,7 @@ test('接続一覧で所有するプリンシパルの接続を検索し、持�
   const owner = await f.person('Owner'), other = await f.person('Other owner'),
     child = await f.principals.create('AI', null, owner.actor.id),
     nested = await f.principals.create('Nested AI', null, child.id);
-  const data = { values: [{ name: 'connection', hidden: true, bytes: 0 }], connection: { methodId: 'shopify:client_credentials',
+  const data = { kind: 'connection', values: [{ name: 'connection', hidden: true, bytes: 0 }], connection: { kind: 'managed', methodId: 'shopify:client_credentials',
     methodKind: 'oauth', account: 'Nipponika', accountVerified: true,
     scopes: [], outputs: ['SHOPIFY_ACCESS_TOKEN'], state: 'ready', appId: null } };
   const ids = [1, 2, 3, 4].map(n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
@@ -19,7 +19,7 @@ test('接続一覧で所有するプリンシパルの接続を検索し、持�
   await f.resources.insert(child.id, 'item', 'Nipponika Shopify', data, { id: ids[1] });
   await f.resources.insert(nested.id, 'item', 'Nipponika reports', data, { id: ids[2] });
   await f.resources.insert(other.actor.id, 'item', 'Other account', data, { id: ids[3] });
-  await f.resources.insert(child.id, 'item', 'Nipponika item', { values: [{ name: 'value', hidden: true, bytes: 0 }] });
+  await f.resources.insert(child.id, 'item', 'Nipponika item', { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 0 }] });
   const headers = { authorization: 'Bearer ' + owner.token },
     url = `/api/principals/${owner.actor.id}/resources?holding=connection`;
   const list = async (query: string) => {
@@ -50,8 +50,8 @@ test('所有範囲の一覧でも接続ごとの読み取り権限を確認す�
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), reader = await f.person('Principal reader'), stranger = await f.person('Stranger'),
     child = await f.principals.create('Owned AI', null, owner.actor.id);
-  await f.resources.insert(child.id, 'item', 'AI connection', { values: [{ name: 'connection', hidden: true, bytes: 0 }],
-    connection: { methodId: 'shopify:client_credentials', methodKind: 'oauth', account: 'Nipponika',
+  await f.resources.insert(child.id, 'item', 'AI connection', { kind: 'connection', values: [{ name: 'connection', hidden: true, bytes: 0 }],
+    connection: { kind: 'managed', methodId: 'shopify:client_credentials', methodKind: 'oauth', account: 'Nipponika',
       scopes: [], outputs: ['SHOPIFY_ACCESS_TOKEN'], state: 'ready', appId: null } });
   await f.relations.draw(owner.actor, { subjectId: reader.actor.id, relation: 'reader', objectId: owner.actor.id });
   const url = `/api/principals/${owner.actor.id}/resources?holding=connection&includeOwned=true`;

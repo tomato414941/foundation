@@ -33,7 +33,8 @@ export function itemOperation(client: KeyholderClient): KeyholderOperation {
       catch { throw new Error('Show only a value that is text: ' + name + '.'); }
     }
     // The method an item's values are used with stays with it.
-    const method = previous ? ItemData.parse(previous.content.metadata).method : undefined;
+    const kept = previous ? ItemData.parse(previous.content.metadata) : undefined;
+    const method = kept?.kind === 'connection' && kept.connection.kind === 'entered' ? kept.connection.methodId : undefined;
     const resource = await client.custody.saveItem({ id: destination.resourceId ?? crypto.randomUUID(), ownerId: destination.ownerId },
       destination.name, values, { previous, method,
       commit: async write => Resource.parse((await client.commit(plan, write as unknown as JsonValue)).result) });

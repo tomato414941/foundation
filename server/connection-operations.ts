@@ -1,7 +1,7 @@
 import type { Actor } from './authorization.js';
 import type { Custody } from './custody.js';
 import type { Queryable } from './database.js';
-import { connectionOf } from './resources.js';
+import { managedConnectionOf } from './resources.js';
 import type { ResourceRow } from './resources.js';
 import { usesClientCredentials } from '../shared/connection-methods.js';
 import { canonical } from '../shared/digest.js';
@@ -32,7 +32,7 @@ export class ConnectionOperations {
   private async allowed(actor: Actor, resourceId: string, connection: Queryable = this.db.pool) {
     await this.custody.resources.authorization.active(actor, connection);
     const row = await this.custody.resources.get(resourceId, connection);
-    if (!connectionOf(row) || !await this.custody.resources.authorization.can(actor, row, 'reveal', connection))
+    if (!managedConnectionOf(row) || !await this.custody.resources.authorization.can(actor, row, 'reveal', connection))
       fail(403, 'forbidden', 'Only one who may open this connection can renew it.');
     const content = await this.custody.get(resourceId, connection), own = (await this.custody.keyed([actor.id], connection))[0];
     if (!own || !await sealedFor(content, own.publicKey))
@@ -86,7 +86,10 @@ export class ConnectionOperations {
 
   private async saveResult(actor: Actor, resource: ResourceRow, previous: SealedItemValue, content: SealedItemValue,
     connection: Queryable, operationId?: string) {
-    const metadata = this.custody.metadata(content), next = metadata.connection, before = ItemData.parse(previous.metadata).connection;
+    const metadata = this.custody.metadata(content);
+    const next = metadata.kind === 'connection' && metadata.connection.kind === 'managed' ? metadata.connection : null;
+    const prevMeta = ItemData.parse(previous.metadata);
+    const before = prevMeta.kind === 'connection' && prevMeta.connection.kind === 'managed' ? prevMeta.connection : null;
     if (content.revision !== previous.revision + 1)
       fail(409, 'changed', 'A token update must replace the current revision of the connection.');
     if (!next || !before || kept.some(key => next[key] !== before[key]))
@@ -94,7 +97,7 @@ export class ConnectionOperations {
     await this.custody.requireSealedFor(content, await this.custody.recipients(resource, connection));
     await connection.query('UPDATE resource_custody SET content=$2 WHERE resource_id=$1', [resource.id, JSON.stringify(content)]);
     await this.custody.resources.update(resource, { data: { ...metadata,
-      connection: { ...connectionOf(resource), ...next, state: 'ready' } } }, connection);
+      connection: { ...managedConnectionOf(resource), ...next, state: 'ready' } } }, connection);
     await this.custody.resources.audit.record(resource.owner_id, actor.id, 'connection.renew', resource.id,
       { ...(operationId ? { operationId } : {}), revision: content.revision }, connection);
   }
@@ -105,11 +108,14 @@ export class ConnectionOperations {
       await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [resourceId]);
       const { row, content: previous } = await this.allowed(actor, resourceId, connection);
-      const before = ItemData.parse(previous.metadata).connection;
+      const prevMeta = ItemData.parse(previous.metadata);
+      const before = prevMeta.kind === 'connection' && prevMeta.connection.kind === 'managed' ? prevMeta.connection : null;
       const method = before && await resources.connectionMethod?.(before.methodId, connection);
       if (!method || !usesClientCredentials(method))
         fail(409, 'wrong_grant', 'Use the token update operation for this connection method.');
-      if (connectionOf(row)?.state === 'reconnect' || ItemData.safeParse(content.metadata).data?.connection?.state !== 'ready')
+      const nextMeta = ItemData.safeParse(content.metadata).data;
+      const nextState = nextMeta?.kind === 'connection' && nextMeta.connection.kind === 'managed' ? nextMeta.connection.state : null;
+      if (managedConnectionOf(row)?.state === 'reconnect' || nextState !== 'ready')
         fail(409, 'reconnect_required', 'Reconnect this service before using it.');
       const appId = before.appId;
       let currentAppRevision: number | null = null;

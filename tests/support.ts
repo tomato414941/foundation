@@ -45,7 +45,7 @@ export async function enroll(authentication: Authentication, name: string, keys?
   return { ...await authentication.enroll(name, publicPart(identityKeys.encryption)), keys: identityKeys };
 }
 // What anyone who sees an item with one hidden value reads of it.
-export const itemMetadata = (value: string) => ({ values: [{ name: 'value', hidden: true, bytes: encode(value).byteLength }] });
+export const itemMetadata = (value: string) => ({ kind: 'values' as const, values: [{ name: 'value', hidden: true, bytes: encode(value).byteLength }] });
 // The sealed content of such an item, as a device seals it, and its value opened again.
 export const sealItemValue = (value: string, recipients: Array<{ publicKey: PublicEncryptionKey }>, revision = 1) =>
   sealValues([{ name: 'value', bytes: encode(value) }], recipients, revision, itemMetadata(value));
@@ -56,7 +56,7 @@ export const openItemValue = (content: SealedItemValue, keys: { privateKey: JWK 
 export const sealPart = (part: 'connection' | 'application', value: string, recipients: Array<{ publicKey: PublicEncryptionKey }>,
   revision: number, metadata: Record<string, JsonValue>) =>
   sealValues([{ name: part, bytes: encode(value) }], recipients, revision,
-    { values: [{ name: part, hidden: true, bytes: encode(value).byteLength }], [part]: metadata });
+    { kind: part, values: [{ name: part, hidden: true, bytes: encode(value).byteLength }], [part]: metadata });
 export async function fixture(overrides: Record<string, string> = {}) {
   const schema = 'test_' + randomUUID().replaceAll('-', '');
   const admin = new pg.Pool({ connectionString: databaseUrl });

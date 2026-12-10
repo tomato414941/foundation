@@ -183,7 +183,7 @@ export class Accounts {
         // A name is taken by what else its owner holds of the kind, except among items that reach a service.
         if (
           !serviceMethod(row) && await c.db.one(
-            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT (data ? 'connection' OR data ? 'method')",
+            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT (kind='item' AND data->>'kind'='connection')",
             [to.id, row.kind, name],
             connection,
           )

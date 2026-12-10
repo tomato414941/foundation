@@ -23,7 +23,8 @@ export function OvhConnectionFields(props: ConnectionFieldsProps) {
   if (method?.kind !== 'ovh') return null;
   if (method.config.authorization === 'api_key') return props.purpose === 'connection'
     ? <ServiceFields {...props} method={method} fields={method.config.fields} /> : null;
-  const scopes = selectScopes(method.config.scopes, props.preparedScopes ?? connectionOf(existing)?.scopes);
+  const held = connectionOf(existing);
+  const scopes = selectScopes(method.config.scopes, props.preparedScopes ?? (held?.kind === 'managed' ? held.scopes : undefined));
   return <ApplicationConnectionFields {...props} identifierLabel="ovhApplicationKey" secretLabel="ovhApplicationSecret" secretRequired>
     {props.compact && props.preparedScopes ? <PreparedConnectionScopes method={method} scopes={props.preparedScopes} />
       : <TextareaField name="scopes" label={t('ovhApiPermissions')} defaultValue={scopes.join('\n')} rows={5} readOnly={!!props.preparedScopes}

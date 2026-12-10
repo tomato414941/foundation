@@ -100,7 +100,7 @@ test('上限サイズの内容を100人へ包み、最初と最後の相手の�
 test('本番が答えに項目を足しても、端末は使う項目だけを読んで項目を開く', async () => {
   const owner = await identity();
   const content = await sealValues([{ name: 'value', bytes: encode('value') }], [owner], 1,
-    { values: [{ name: 'value', hidden: true, bytes: 5 }] });
+    { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 5 }] });
   const api: JsonApi = { async json(_path, _options, schema) {
     const value = { version: 3, addedLater: true, content: { ...content, addedLater: { nested: 1 } } };
     return (schema ? schema.parse(value) : value) as never;

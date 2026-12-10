@@ -41,7 +41,7 @@ export function ResourceTable({
         <TableBody>
           {items.map((item) => {
             const connection = connectionOf(item), application = applicationOf(item);
-            const state = connection?.state ?? null;
+            const state = connection?.kind === 'managed' ? connection.state : null;
             const stateBadge = state && <State value={state} />;
             // An item is as large as what its hidden values seal.
             const sealedSize = item.kind === 'item'

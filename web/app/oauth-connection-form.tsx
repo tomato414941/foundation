@@ -31,13 +31,14 @@ export function OAuthConnectionFields(props: ConnectionFieldsProps) {
   const behavior = method ? connectionMethod(method) : undefined;
   const requiredScopes = spec?.scopes.required ?? [];
   const device = spec?.grantType === DEVICE_CODE_GRANT;
+  const held = connectionOf(existing);
   return <ApplicationConnectionFields {...props} callback={!method || !!behavior?.browserAuthorization && !device}
     secretVisible={!device || spec?.clientAuth !== 'none'}
     secretRequired={spec ? spec.clientAuth !== 'none' : false}>
     {method && spec && <>
       {props.compact && props.preparedScopes ? <PreparedConnectionScopes method={method} scopes={props.preparedScopes} />
         : servicePreparation(method).scopes && <InputField name="scopes" label={t('scopes')}
-        defaultValue={selectScopes(spec.scopes, props.preparedScopes ?? connectionOf(existing)?.scopes).join(' ')}
+        defaultValue={selectScopes(spec.scopes, props.preparedScopes ?? (held?.kind === 'managed' ? held.scopes : undefined)).join(' ')}
         readOnly={!!props.preparedScopes} required={servicePreparation(method).scopesRequired} hint={requiredScopes.length ? t('scopesHelp') + ' ' + t('requiredScopesHelp', { scopes: requiredScopes.join(', ') }) : t('scopesHelp')} />}
       {!props.compact && spec.scopes.docs && <ExternalLink href={spec.scopes.docs}>{t('docs')}</ExternalLink>}
     </>}

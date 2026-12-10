@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { delegatedFixture } from './delegation-support.js';
 import { ConnectionOperations } from '../server/connection-operations.js';
-import { connectionOf } from '../server/resources.js';
+import { managedConnectionOf } from '../server/resources.js';
 import { openValue } from '../shared/custody.js';
 import { sealPart } from './support.js';
 import type { SealedItemValue } from '../shared/custody.js';
@@ -11,7 +11,7 @@ import { decode, encode } from '../shared/encryption.js';
 
 async function setup() {
   const f = await delegatedFixture();
-  const metadata = { state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: crypto.randomUUID(),
+  const metadata = { kind: 'managed', state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: crypto.randomUUID(),
     appId: null, accountId: 'account-1', accountVerified: true,
     scopes: ['read'], scopesStatus: 'reported', outputs: ['ACCESS_TOKEN'] };
   const resource = await f.keep(f.owner.actor, f.owner.actor.id, 'Connection', 'old-refresh-token', 'connection', metadata);
@@ -68,7 +68,7 @@ test('更新応答が不明な接続を停止し、保存済みの更新結果�
     await assert.rejects(f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1), { code: 'connection_uncertain' });
     await assert.rejects(f.operations.abort(f.delegate.actor, operation.id, operation.fence), { code: 'connection_uncertain' });
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence, await f.renewed(source, 'durably-recorded-token'));
-    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'ready');
+    assert.equal(managedConnectionOf(await f.resources.get(resourceId))!.state, 'ready');
     assert.equal(await f.operations.state(f.delegate.actor, resourceId), null);
   } finally { await f.close(); }
 });
@@ -84,7 +84,7 @@ test('接続の更新中は値の保存と削除を待たせ、更新で変わ�
     await f.operations.dispatch(f.delegate.actor, operation.id, operation.fence);
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence,
       await f.renewed(source, 'broader-token', { scopes: ['read', 'write'] }));
-    assert.deepEqual(connectionOf(await f.resources.get(resourceId))!.scopes, ['read', 'write']);
+    assert.deepEqual(managedConnectionOf(await f.resources.get(resourceId))!.scopes, ['read', 'write']);
   } finally { await f.close(); }
 });
 
@@ -98,7 +98,7 @@ test('接続の更新は、接続方法やアプリを変えた結果を断り�
       await assert.rejects(f.operations.commit(f.delegate.actor, operation.id, operation.fence,
         await f.renewed(source, 'rotated-refresh-token', changes)), { code: 'changed' });
     await f.operations.commit(f.delegate.actor, operation.id, operation.fence, await f.renewed(source, 'rotated-refresh-token'));
-    assert.equal(connectionOf(await f.resources.get(resourceId))!.methodId, 'provider:oauth');
+    assert.equal(managedConnectionOf(await f.resources.get(resourceId))!.methodId, 'provider:oauth');
   } finally { await f.close(); }
 });
 
@@ -126,11 +126,11 @@ test('結果の分からない更新は1時間たつと取り消し、接続を�
     await f.operations.dispatch(f.delegate.actor, operation.id, operation.fence);
     await f.operations.uncertain(f.delegate.actor, operation.id, operation.fence);
     await f.operations.recover();
-    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'uncertain');
+    assert.equal(managedConnectionOf(await f.resources.get(resourceId))!.state, 'uncertain');
     await f.db.pool.query("UPDATE connection_operations SET updated_at=now()-interval '61 minutes' WHERE id=$1", [operation.id]);
     await f.operations.recover();
     assert.equal(await f.operations.state(f.delegate.actor, resourceId), null);
-    assert.equal(connectionOf(await f.resources.get(resourceId))!.state, 'ready');
+    assert.equal(managedConnectionOf(await f.resources.get(resourceId))!.state, 'ready');
     assert.equal((await f.operations.prepare(f.delegate.actor, crypto.randomUUID(), resourceId, 1)).state, 'prepared');
   } finally { await f.close(); }
 });

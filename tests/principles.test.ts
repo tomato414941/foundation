@@ -26,14 +26,14 @@ const ways = {
     { name: 'item.save', input: { ownerId: f.owner.actor.id, name, values: [{ name: 'value', hidden: true }] } },
     { values: [{ name: 'value', value: encode('the same value') }] }))) },
   // A private key entered for a connection to a server over SSH.
-  ssh: { standing: 'values', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
+  ssh: { standing: 'connection', deposit: async (f: Flow, name: string) => item(f, (await f.saveConnection({ methodId: 'ssh:key', name,
     fields: { host: 'server.example.test', user: 'deploy',
       privateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjE=\n-----END OPENSSH PRIVATE KEY-----\n' } })).id) },
   // An API key entered for a connection.
-  connection: { standing: 'values', deposit: async (f: Flow, name: string) =>
+  connection: { standing: 'connection', deposit: async (f: Flow, name: string) =>
     item(f, (await f.saveConnection({ methodId: 'cloudrift:api_key', name, fields: { token: 'the-same-token' } })).id) },
   // An API key entered for a connection through a connection method of the name given.
-  method: { standing: 'values', deposit: async (f: Flow, name: string) => {
+  method: { standing: 'connection', deposit: async (f: Flow, name: string) => {
     const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
       body: { kind: 'method', name, definition: await f.method('cloudrift:api_key') } }, Resource);
     return item(f, (await f.saveConnection({ methodId: method.id, fields: { token: 'the-same-token' } })).id);

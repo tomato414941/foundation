@@ -50,9 +50,12 @@ export async function transferResource(api: JsonApi, id: string, to: string, ope
 // application it is.
 function itemMetadata(values: Array<{ name: string; hidden: false; text: string } | { name: string; hidden: true; bytes: number }>,
   kept: { method?: string; connection?: z.infer<typeof ConnectionMetadata>; application?: z.infer<typeof ApplicationMetadata> }): ItemMetadata {
-  return ItemData.parse({ values,
-    ...(kept.method ? { method: kept.method } : {}),
-    ...(kept.connection ? { connection: kept.connection } : {}), ...(kept.application ? { application: kept.application } : {}) });
+  if ([kept.connection, kept.method, kept.application].filter(Boolean).length > 1)
+    throw new ClientFailure('invalid_item', 'An item holds values, a connection, or an application.');
+  if (kept.connection) return ItemData.parse({ kind: 'connection', values, connection: kept.connection });
+  if (kept.method) return ItemData.parse({ kind: 'connection', values, connection: { kind: 'entered', methodId: kept.method } });
+  if (kept.application) return ItemData.parse({ kind: 'application', values, application: kept.application });
+  return ItemData.parse({ kind: 'values', values });
 }
 // Opens and seals what its principal keeps. Foundation decides who may open an item: the device seals each value for
 // everyone it lists, each by the key it has now.
@@ -110,11 +113,12 @@ export class CustodyClient {
   // for the method, from the item's values, or the tokens Foundation keeps for it, from its one hidden value.
   async opened(content: SealedItemValue, method: MethodDescription): Promise<ConnectionState> {
     const kept = ItemData.parse(content.metadata);
-    if (!kept.method) return openConnection(await this.value(content, connectionValue), content.metadata, method);
+    if (kept.kind !== 'connection' || kept.connection.kind !== 'entered')
+      return openConnection(await this.value(content, connectionValue), content.metadata, method);
     const values = [];
     for (const value of await this.values(content))
       values.push({ name: value.name, text: value.hidden ? decode(value.bytes) : value.text });
-    return fieldConnection(kept.method, method, values);
+    return fieldConnection(kept.connection.methodId, method, values);
   }
   async connection(id: string) {
     const { content } = await this.read(id);
@@ -310,7 +314,8 @@ export class CustodyClient {
     const sources = new Map<string, Saved>();
     for (const id of new Set(ids)) sources.set(id, await this.read(id));
     for (const source of [...sources.values()]) {
-      const appId = ItemData.parse(source.content.metadata).connection?.appId;
+      const kept = ItemData.parse(source.content.metadata);
+      const appId = kept.kind === 'connection' && kept.connection.kind === 'managed' ? kept.connection.appId : null;
       if (appId && !sources.has(appId)) sources.set(appId, await this.read(appId));
     }
     return sources;

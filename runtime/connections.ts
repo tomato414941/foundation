@@ -53,7 +53,7 @@ export class Connections {
   }
   private source(id: string, part: 'application' | 'connection', sources: Sources) {
     const source = sources.get(id), kept = source && ItemData.safeParse(source.content.metadata).data;
-    if (!source || !(part === 'connection' ? kept?.connection ?? kept?.method : kept?.application))
+    if (!source || kept?.kind !== part)
       fail(409, 'input_required', 'Include the connection and its application in the inputs.');
     return source.content;
   }

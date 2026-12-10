@@ -464,7 +464,7 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   assert.deepEqual(first, { id: own.id, kind: 'item', name: 'Machine login', owner: 'Asking machine', values: ['account', 'password'] });
   assert.deepEqual(second, { id: kept.id, kind: 'item', name: 'Owner note', owner: 'Key owner', values: ['value'] });
   assert.deepEqual({ ...third, services: third.services.length }, { id: connection.id, kind: 'item', name: 'Render REST',
-    owner: 'Key owner', values: ['token'], services: 1, method: 'render:token', outputs: ['RENDER_API_KEY'], state: 'ready' });
+    owner: 'Key owner', values: ['token'], services: 1, method: 'render:token', outputs: ['RENDER_API_KEY'] });
   // One thing to a line between the brackets, and nothing a value holds.
   assert.equal(listed.stdout.trim().split('\n').length, 5);
   assert.doesNotMatch(listed.stdout, /secret-value|render-connection-secret|machine@example\.test/);
@@ -484,7 +484,9 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   // What was entered for a service is kept and read as the values of any item, and stays what its method gives.
   const changed = await c.run(['keep', 'Render REST', '--owner', owner.actor.id, '--hidden', 'token=render-changed-secret']);
   assert.equal(changed.code, 0, changed.stderr);
-  assert.deepEqual([JSON.parse(changed.stdout).id, JSON.parse(changed.stdout).data.method], [connection.id, 'render:token']);
+  const updated = JSON.parse(changed.stdout);
+  assert.deepEqual([updated.id, updated.data.kind, updated.data.connection.kind, updated.data.connection.methodId],
+    [connection.id, 'connection', 'entered', 'render:token']);
   assert.equal((await c.run(['read', connection.id, '--value', 'token'])).stdout, 'render-changed-secret');
   const used = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: connection.id, output: 'RENDER_API_KEY' } }]),
     '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
@@ -493,12 +495,13 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
   const entered = await c.run(['keep', 'Render second', '--method', 'render:token', '--hidden', 'token=render-entered-secret']);
   assert.equal(entered.code, 0, entered.stderr);
   const created = JSON.parse(entered.stdout);
-  assert.deepEqual([created.data.method, created.data.connection.outputs], ['render:token', ['RENDER_API_KEY']]);
+  assert.deepEqual([created.data.kind, created.data.connection.kind, created.data.connection.methodId, created.data.connection.outputs],
+    ['connection', 'entered', 'render:token', ['RENDER_API_KEY']]);
   const given = await c.run(['exec', '--inputs', JSON.stringify([{ name: 'KEY', source: { id: created.id, output: 'RENDER_API_KEY' } }]),
     '--', process.execPath, '-e', 'process.stdout.write(String(process.env.KEY.length))']);
   assert.deepEqual([given.code, given.stdout], [0, '21']);
   const plain = JSON.parse((await c.run(['keep', 'Render plain', '--hidden', 'token=render-plain-secret'])).stdout);
-  assert.equal(plain.data.method, undefined);
+  assert.equal(plain.data.kind, 'values');
   const refused = await c.run(['keep', 'Render plain', '--method', 'render:token']);
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /connection|values it was made as/);
@@ -508,7 +511,7 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
 async function githubConnection(c: Awaited<ReturnType<typeof cliFixture>>, owner: { actor: Parameters<typeof c.f.keep>[0] },
   name: string, scopes: string[]) {
   const content = await sealPart('connection', 'github-refresh-token', await c.f.custody.ownerRecipients(owner.actor.id), 1, {
-    state: 'ready', methodId: 'github:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null, accountId: null,
+    kind: 'managed', state: 'ready', methodId: 'github:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null, accountId: null,
     accountVerified: false, scopes, scopesStatus: 'reported', outputs: ['GH_TOKEN', 'GITHUB_TOKEN'] });
   return c.f.custody.put(owner.actor, { id: randomUUID(), name, ownerId: owner.actor.id, content, labels: { account: name } });
 }

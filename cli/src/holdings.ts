@@ -29,18 +29,22 @@ type Line = { id: string; kind: Kind; name: string; owner: string; values?: stri
 function line(resource: ResourceView, owner: string): Line {
   const named = { id: resource.id, kind: resource.kind, name: resource.name, owner };
   if (resource.kind !== 'item') return named;
-  const { method, connection, application, values } = resource.data;
-  if (application) return { ...named, application: application.methodId };
-  // The tokens Foundation keeps for a connection are not a value to choose.
-  const own = connection && !method ? {} : { values: values.map(value => value.name) };
-  return connection ? { ...named, ...own, services: connection.services.map(service => service.name), method: connection.methodId,
+  if (resource.data.kind === 'application') return { ...named, application: resource.data.application.methodId };
+  if (resource.data.kind === 'values') return { ...named, values: resource.data.values.map(value => value.name) };
+  const { connection, values } = resource.data;
+  const services = connection.services.map(service => service.name);
+  if (connection.kind === 'entered')
+    return { ...named, values: values.map(value => value.name), services, method: connection.methodId, outputs: connection.outputs };
+  // The tokens Foundation keeps for a managed connection are not a value to choose.
+  return { ...named, services, method: connection.methodId,
     ...(connection.scopesStatus === 'unknown' ? {} : { scopes: connection.scopes }), outputs: connection.outputs,
-    state: connection.state } : { ...named, ...own };
+    state: connection.state };
 }
 // A thing answers to a query that is a part, in any case, of what its line names it by or says it gives, or of the ID of
 // a service it reaches, so that a connection is found by its service, method or outputs whatever it was named.
 function answers(resource: ResourceView, found: Line, query: string) {
-  const services = resource.kind === 'item' ? resource.data.connection?.services.map(service => service.id) ?? [] : [];
+  const services = resource.kind === 'item' && resource.data.kind === 'connection'
+    ? resource.data.connection.services.map(service => service.id) : [];
   return [found.id, found.name, ...found.values ?? [], found.application ?? '', ...found.services ?? [], ...services,
     found.method ?? '', ...found.scopes ?? [], ...found.outputs ?? []].some(word => word.toLowerCase().includes(query));
 }

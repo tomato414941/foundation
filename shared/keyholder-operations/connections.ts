@@ -26,7 +26,7 @@ class ConnectionOperations {
     let fields = visibleConnectionFields(definitions, material.fields ?? {});
     if (name === 'connection.connect' && input.appId) {
       const app = await this.client.custody.api.json('/api/resources/' + Id.parse(input.appId), {}, Resource);
-      if (app.kind !== 'item' || !app.data.application) throw new Error('Choose a connection application.');
+      if (app.kind !== 'item' || app.data.kind !== 'application') throw new Error('Choose a connection application.');
       fields = { ...app.data.application.fields, ...fields };
     }
     const prepared = input.fields as Record<string, string> | undefined;

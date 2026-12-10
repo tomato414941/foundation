@@ -23,7 +23,8 @@ export function ApplicationConnectionFields({ purpose, compact = false, method, 
   // approves them and each connection has its own. Registering them as a separate step would only add a step, so they
   // are entered with the connection, which registers them as its application.
   const direct = purpose === 'connection' && !!behavior?.requiresApp && !behavior.browserAuthorization;
-  const [appId, setAppId] = useState(selectedAppId ?? (connectionOf(existing) ? connectionOf(existing)!.appId ?? '' : apps[0]?.id ?? (direct ? 'new' : '')));
+  const held = connectionOf(existing);
+  const [appId, setAppId] = useState(selectedAppId ?? (held?.kind === 'managed' ? held.appId ?? '' : apps[0]?.id ?? (direct ? 'new' : '')));
   const inline = direct && appId === 'new';
   const chooseApp = !compact || !selectedAppId && (apps.length > 1 || direct);
   const selected = apps.find(item => item.id === appId);

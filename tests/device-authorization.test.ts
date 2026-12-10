@@ -131,8 +131,10 @@ test('デバイス認証中にアプリが変更されたら、現在のアプ�
   const previous = await f.client.read(app.id);
   const material = await f.client.application(previous.content);
   const changed = { ...material, generation: crypto.randomUUID(), clientId: 'another-client' };
+  const appData = ItemData.parse(previous.content.metadata);
+  if (appData.kind !== 'application') throw new Error('Expected an application.');
   await f.client.saveApplication({ id: app.id, ownerId: app.ownerId }, app.name, encode(canonical(changed)),
-    { ...ItemData.parse(previous.content.metadata).application!, generation: changed.generation, clientId: changed.clientId }, { previous });
+    { ...appData.application, generation: changed.generation, clientId: changed.clientId }, { previous });
   t.mock.timers.tick(5_000);
   await assert.rejects(client.connections.progress(progress.flow.id), /current application/);
   assert.equal(f.requests.length, 1);

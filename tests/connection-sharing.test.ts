@@ -13,7 +13,7 @@ test('接続用アプリと認証情報を開ける相手に接続を共有す�
   const app = await f.saveApp(methodId);
   const connection = await f.client.saveConnection({ id: crypto.randomUUID(), ownerId: f.owner.actor.id },
     'GitHub', encode('fake-token'), {
-      state: 'ready', methodId, methodKind: 'oauth', appId: app.id, generation: crypto.randomUUID(),
+      kind: 'managed', state: 'ready', methodId, methodKind: 'oauth', appId: app.id, generation: crypto.randomUUID(),
       accountId: 'account-1', accountVerified: true, scopes: [], scopesStatus: 'reported', outputs: ['GITHUB_TOKEN'],
     }, { labels: { account: 'GitHub test account' } });
   const base = '/api/connections/' + connection.id + '/shares/';
@@ -46,8 +46,10 @@ test('接続用アプリと認証情報を開ける相手に接続を共有す�
   const renewal = await renewals.prepare(f.owner.actor, crypto.randomUUID(), connection.id, shared.content.revision);
   await renewals.dispatch(f.owner.actor, renewal.id, renewal.fence);
   await renewals.uncertain(f.owner.actor, renewal.id, renewal.fence);
-  const token = await recipient.sealConnection(connection.id, encode('renewed-token'), shared.content.revision + 1,
-    ItemData.parse(shared.content.metadata).connection!);
+  const kept = ItemData.parse(shared.content.metadata);
+  assert.equal(kept.kind, 'connection');
+  if (kept.kind !== 'connection' || kept.connection.kind !== 'managed') return;
+  const token = await recipient.sealConnection(connection.id, encode('renewed-token'), shared.content.revision + 1, kept.connection);
   const appRevision = (await recipient.read(app.id)).content.revision;
   await assert.rejects(recipient.api.json('/api/connections/' + connection.id + '/token',
     { method: 'PUT', body: { content: token, appRevision } }), { code: 'wrong_grant' });
@@ -57,7 +59,9 @@ test('接続用アプリと認証情報を開ける相手に接続を共有す�
   await renewals.refused(f.owner.actor, renewal.id, renewal.fence);
   await assert.rejects(f.client.api.json(path, edit), { code: 'reconnect_required' });
   const view = await recipient.api.json('/api/resources/' + connection.id, {}, ItemResource);
-  assert.equal(view.data.connection?.state, 'reconnect');
+  assert.equal(view.data.kind, 'connection');
+  if (view.data.kind !== 'connection' || view.data.connection.kind !== 'managed') return;
+  assert.equal(view.data.connection.state, 'reconnect');
   assert.ok(view.permissions.includes('reveal'));
   assert.ok(!view.permissions.includes('update'));
 });

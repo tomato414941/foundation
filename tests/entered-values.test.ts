@@ -14,15 +14,17 @@ test('入力して作った接続は、入力した値を名前つきで持つ�
   const saved = await f.saveConnection({ methodId: 'openai:api_key', name: 'OpenAI development',
     fields: { token: 'sk-entered', projectId: 'proj_development' } });
   const item = await view(f, saved.id);
-  assert.deepEqual([item.data.method, item.data.values], ['openai:api_key',
+  assert.equal(item.data.kind, 'connection');
+  if (item.data.kind !== 'connection') return;
+  assert.deepEqual([item.data.connection.kind, item.data.connection.methodId, item.data.values], ['entered', 'openai:api_key',
     [{ name: 'token', hidden: true, bytes: 10 }, { name: 'projectId', hidden: false, text: 'proj_development' }]]);
   // Its readers see the connection its method gives: the method's name and outputs, and the services it reaches.
-  assert.deepEqual([item.data.connection?.methodKind, item.data.connection?.state, item.data.connection?.outputs,
-    item.data.connection?.services, item.data.connection?.fields],
-  ['token', 'ready', ['OPENAI_API_KEY', 'OPENAI_PROJECT_ID', 'OPENAI_ORG_ID'], [{ id: 'openai', name: 'OpenAI' }], { projectId: 'proj_development' }]);
+  assert.deepEqual([item.data.connection.methodKind, item.data.connection.outputs,
+    item.data.connection.services, item.data.connection.fields],
+  ['token', ['OPENAI_API_KEY', 'OPENAI_PROJECT_ID', 'OPENAI_ORG_ID'], [{ id: 'openai', name: 'OpenAI' }], { projectId: 'proj_development' }]);
   const { content } = await f.client.read(saved.id);
   assert.deepEqual([content.values.map(value => value.name), content.metadata],
-    [['token'], { values: item.data.values, method: 'openai:api_key' }]);
+    [['token'], { kind: 'connection', values: item.data.values, connection: { kind: 'entered', methodId: 'openai:api_key' } }]);
   const { environment } = await f.inputs([{ name: 'KEY', source: { id: saved.id, output: 'OPENAI_API_KEY' } },
     { name: 'PROJECT', source: { id: saved.id, output: 'OPENAI_PROJECT_ID' } }, { name: 'TOKEN', source: { id: saved.id, output: 'token' } }]);
   assert.deepEqual(environment, { KEY: 'sk-entered', PROJECT: 'proj_development', TOKEN: 'sk-entered' });
@@ -42,7 +44,9 @@ test('文書の中のアカウントを、見せる値として持つ', async t 
   const item = await view(f, saved.id);
   assert.deepEqual(item.data.values, [{ name: 'credentials', hidden: true, bytes: encode(credentials).byteLength },
     { name: 'account', hidden: false, text: 'robot@example-project.iam.gserviceaccount.com' }]);
-  assert.equal(item.data.connection?.account, 'robot@example-project.iam.gserviceaccount.com');
+  assert.equal(item.data.kind, 'connection');
+  if (item.data.kind !== 'connection') return;
+  assert.equal(item.data.connection.account, 'robot@example-project.iam.gserviceaccount.com');
 });
 
 test('入力した値を持つ接続は、方法が決めた項目と秘密・公開の別と必須項目を守り、あとから種類を変えない', async t => {
@@ -53,8 +57,9 @@ test('入力した値を持つ接続は、方法が決めた項目と秘密・�
     const id = existing?.id ?? crypto.randomUUID(), hidden = values.filter(value => value.hidden);
     const content = await sealValues(hidden.map(value => ({ name: value.name, bytes: encode(value.text) })), recipients,
       (existing?.revision ?? 0) + 1,
-      { ...(method ? { method } : {}), values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: encode(value.text).byteLength }
-        : { name: value.name, hidden: false, text: value.text }) });
+      { ...(method ? { kind: 'connection', connection: { kind: 'entered', methodId: method } } : { kind: 'values' }),
+        values: values.map(value => value.hidden ? { name: value.name, hidden: true, bytes: encode(value.text).byteLength }
+          : { name: value.name, hidden: false, text: value.text }) });
     return f.client.api.json('/api/resources/' + id + '/custody', { method: 'PUT',
       body: { id, name: 'Entered by hand', ownerId: f.owner.actor.id, content,
         ...(existing ? { version: existing.version } : {}) } }, ItemResource);
@@ -66,7 +71,9 @@ test('入力した値を持つ接続は、方法が決めた項目と秘密・�
   await assert.rejects(put('github:oauth', [{ name: 'token', hidden: true, text: 'sk-hidden' }]), { code: 'wrong_method' });
   await assert.rejects(put('no:such-method', [{ name: 'token', hidden: true, text: 'sk-hidden' }]), { code: 'wrong_method' });
   const kept = await put('openai:api_key', [{ name: 'token', hidden: true, text: 'sk-hidden' }, { name: 'projectId', hidden: false, text: 'proj_dev' }]);
-  assert.equal(kept.data.connection?.methodId, 'openai:api_key');
+  assert.equal(kept.data.kind, 'connection');
+  if (kept.data.kind !== 'connection') return;
+  assert.equal(kept.data.connection.methodId, 'openai:api_key');
   assert.equal(decode((await f.client.itemValue((await f.client.read(kept.id)).content, 'token')).bytes), 'sk-hidden');
   // An existing entered connection stays a connection, and an existing plain item stays plain values.
   await assert.rejects(put(undefined, [{ name: 'token', hidden: true, text: 'sk-hidden' }],

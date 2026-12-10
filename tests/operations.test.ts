@@ -45,7 +45,7 @@ test('鍵で封じるアイテムの保存を、持ち主の端末はそのま�
     name: 'Ordinary', values: [{ name: 'account', hidden: false }, { name: 'password', hidden: true }] } },
     { values: [{ name: 'account', value: 'person@example.test' }, { name: 'password', value: 'ordinary-secret' }] });
   if (!('kind' in ordinary) || ordinary.kind !== 'saved') throw new Error('Expected an item.');
-  assert.deepEqual(ordinary.resource.data, { values: [{ name: 'account', hidden: false, text: 'person@example.test' },
+  assert.deepEqual(ordinary.resource.data, { kind: 'values', values: [{ name: 'account', hidden: false, text: 'person@example.test' },
     { name: 'password', hidden: true, bytes: 15 }] });
   const kept = (await f.client.read(ordinary.resource.id)).content;
   assert.equal(decode((await f.client.itemValue(kept, 'password')).bytes), 'ordinary-secret');
@@ -98,7 +98,7 @@ test('UTF-8のBOMを含む隠し値は未変更のまま名前を変えても元
     name: 'Renamed BOM item', resourceId: swapped.resource.id, version: swapped.resource.version,
     values: [{ name: 'renamed', hidden: false }] } }, { values: [{ name: 'renamed', kept: 'second' }] });
   if (!('kind' in shown) || shown.kind !== 'saved') throw new Error('Expected an item.');
-  assert.deepEqual(shown.resource.data, { values: [{ name: 'renamed', hidden: false, text: '\ufeffbom-secret\r\nline2\nline3\rline4' }] });
+  assert.deepEqual(shown.resource.data, { kind: 'values', values: [{ name: 'renamed', hidden: false, text: '\ufeffbom-secret\r\nline2\nline3\rline4' }] });
   const hiddenAgain = await f.operations.perform({ name: 'item.save', input: { ownerId: f.owner.actor.id,
     name: 'Renamed BOM item', resourceId: shown.resource.id, version: shown.resource.version,
     values: [{ name: 'renamed', hidden: true }] } }, { values: [{ name: 'renamed', kept: 'renamed' }] });

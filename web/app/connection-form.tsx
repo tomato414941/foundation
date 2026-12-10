@@ -33,7 +33,8 @@ export function ConnectionFields(props: ConnectionFieldsProps) {
   const { t } = useTranslation();
   const form = props.method ? connectionForm(props.method) : undefined;
   const Fields = form?.Fields ?? (props.purpose === 'app' && !props.method ? OAuthConnectionFields : undefined);
-  const appId = props.selectedAppId ?? (connectionOf(props.existing) ? connectionOf(props.existing)!.appId : props.apps[0]?.id);
+  const held = connectionOf(props.existing);
+  const appId = props.selectedAppId ?? (held?.kind === 'managed' ? held.appId : props.apps[0]?.id);
   const app = props.apps.find(item => item.id === appId);
   const [fields, setFields] = useState<Record<string, string>>({
     ...(props.method?.kind === 'oauth' ? props.method.config.defaults : {}),

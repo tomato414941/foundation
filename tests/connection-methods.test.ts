@@ -70,8 +70,10 @@ test('接続のAPI区分を維持し、アプリの設定が変わった場合�
   const connection = await f.saveConnection({ methodId: 'ovh:client_credentials', appId: application.id }), previous = await f.client.read(application.id);
   const material = await f.client.application(previous.content);
   const changed = { ...material, fields: { apiRegion: 'eu' } };
+  const appData = ItemData.parse(previous.content.metadata);
+  if (appData.kind !== 'application') throw new Error('Expected an application.');
   await f.client.saveApplication({ id: application.id, ownerId: application.ownerId }, application.name, encode(canonical(changed)),
-    { ...ItemData.parse(previous.content.metadata).application!, fields: { apiRegion: 'eu' } }, { previous });
+    { ...appData.application, fields: { apiRegion: 'eu' } }, { previous });
   const result = await f.http(connection.id, 'OVH_ACCESS_TOKEN');
   assert.equal(result?.ok, false);
   assert.equal(result?.error?.code, 'app_changed');
@@ -162,7 +164,10 @@ test('初期スコープを選び直し、必須スコープと選択内容を�
     const saved = await f.saveConnection({ methodId: method.id, appId: app.id,
       ...(selection === undefined ? {} : { scopes: [...selection] }) });
     const registered = await f.client.read(saved.id);
-    assert.deepEqual(ItemData.parse(registered.content.metadata).connection?.scopes, expected);
+    const connData = ItemData.parse(registered.content.metadata);
+    assert.equal(connData.kind, 'connection');
+    if (connData.kind !== 'connection' || connData.connection.kind !== 'managed') return;
+    assert.deepEqual(connData.connection.scopes, expected);
     assert.equal((await f.http(saved.id, 'ACCESS_TOKEN'))?.ok, true);
     const tokenRequests = f.requests.filter(request => request.url.endsWith('/token'));
     assert.equal(tokenRequests.length, 1);

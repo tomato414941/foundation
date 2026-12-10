@@ -86,8 +86,8 @@ CREATE TABLE relations (
 CREATE UNIQUE INDEX relations_on_principal ON relations(principal_id, relation, subject_id) WHERE principal_id IS NOT NULL;
 CREATE UNIQUE INDEX relations_on_resource ON relations(resource_id, relation, subject_id) WHERE resource_id IS NOT NULL;
 CREATE INDEX relations_subject ON relations(subject_id, relation);
-CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data ? 'application'))
-  WHERE NOT (data ? 'connection' OR data ? 'method');
+CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data->>'kind'='application'))
+  WHERE NOT (kind='item' AND data->>'kind'='connection');
 -- What a hidden value kept apart from its item holds: segments a device encrypted and put in order. It belongs to whoever
 -- put it until a save of theirs names it, then to that item; once no value keeps it, it is released and removed.
 CREATE TABLE value_contents (

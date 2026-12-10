@@ -87,13 +87,13 @@ export default function ResourceDetail() {
     >
       <ErrorNotice error={result && 'error' in result ? result.error : null} />
       <Panel><BoxDetails item={item} /></Panel>
-      {item.kind === 'item' && item.data.application && (
+      {item.kind === 'item' && item.data.kind === 'application' && (
         <Panel>
           <Detail label={t('kind')}>{t('app')}</Detail>
           <Detail label={t('clientId')}>{item.data.application.clientId}</Detail>
         </Panel>
       )}
-      {item.kind === 'item' && !item.data.application && (
+      {item.kind === 'item' && item.data.kind === 'values' && (
         <Panel title={t('values')}>
           <div className="divide-y">
             {item.data.values.map(value => <ItemValueRow key={value.name} itemId={item.id} value={value}
@@ -128,7 +128,7 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
   return (
     <Page
       title={item.name}
-      status={<State value={held.state} />}
+      status={held.kind === 'managed' ? <State value={held.state} /> : undefined}
       back={{ to: `/p/${item.ownerId}/items`, label: t('backToList') }}
       actions={item.permissions.includes('share') && <Button variant="outline" asChild><Link to="share">{t('share')}</Link></Button>}
     >
@@ -141,7 +141,7 @@ function ConnectionDetail({ item, serviceConsole }: { item: ConnectionView; serv
               <dd className="font-medium wrap-anywhere">{keyLabel ? t(keyLabel) : connectionMethodName(held.methodName, t, service)}</dd>
             </dl>
             {item.permissions.includes('update') && (
-              <Button variant={held.state === 'reconnect' ? 'default' : 'ghost'} className="min-h-10 lg:min-h-8" asChild>
+              <Button variant={held.kind === 'managed' && held.state === 'reconnect' ? 'default' : 'ghost'} className="min-h-10 lg:min-h-8" asChild>
                 <Link to="edit">
                   {keyLabel ? t('changeConnectionKey', { keyName: t(keyLabel) }) : t('reconnect')}
                 </Link>

@@ -78,7 +78,8 @@ export async function ownerApplication(client: Client, owner: string, method: Ca
   if (named) return Id.parse(named);
   const apps: string[] = [];
   for await (const item of heldBy(client, owner, { holding: 'application' }))
-    if (item.kind === 'item' && item.ownerId === owner && item.data.application?.methodId === method.id && item.permissions.includes('reveal'))
+    if (item.kind === 'item' && item.ownerId === owner && item.data.kind === 'application' &&
+      item.data.application.methodId === method.id && item.permissions.includes('reveal'))
       apps.push(item.id);
   if (apps.length > 1) throw new Error('The owner has several applications for ' + method.id + '. Choose one with --app: ' + apps.join(', '));
   return apps[0];
@@ -112,21 +113,24 @@ export async function existingConnections(client: Client, input: {
   owner: string; canListOwner: boolean; service: CatalogService; methodId?: string; outputs: string[]; scopes: string[];
 }) {
   const { owner, canListOwner, service, methodId, outputs, scopes } = input;
-  const matches = (item: z.infer<typeof Resource>): item is ConnectionView => item.ownerId === owner &&
-    holdsConnection(item) && item.permissions.includes('reveal') && item.data.connection.state === 'ready' &&
-    item.data.connection.services.some(entry => entry.id === service.id) &&
-    (!methodId || item.data.connection.methodId === methodId) &&
-    outputs.every(name => item.data.connection.outputs.includes(name)) &&
-    scopes.every(scope => item.data.connection.scopes.includes(scope));
+  const matches = (item: z.infer<typeof Resource>): item is ConnectionView => {
+    if (item.ownerId !== owner || !holdsConnection(item) || !item.permissions.includes('reveal')) return false;
+    const { connection } = item.data;
+    return (connection.kind === 'entered' || connection.state === 'ready') &&
+      connection.services.some(entry => entry.id === service.id) &&
+      (!methodId || connection.methodId === methodId) &&
+      outputs.every(name => connection.outputs.includes(name)) &&
+      scopes.every(scope => connection.kind === 'managed' && connection.scopes.includes(scope));
+  };
   if (!canListOwner) return (await client.json('/api/resources/shared', {}, listOf(Resource))).items.filter(matches);
   const found: ConnectionView[] = [];
   for await (const item of heldBy(client, owner, { holding: 'connection' })) if (matches(item)) found.push(item);
   return found;
 }
 export function connectionOutput(connection: ConnectionView) {
-  const { methodId, scopes, scopesStatus, outputs } = connection.data.connection;
-  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, method: methodId,
-    ...(scopesStatus === 'unknown' ? {} : { scopes }), outputs };
+  const held = connection.data.connection;
+  return { connectionId: connection.id, name: connection.name, ownerId: connection.ownerId, method: held.methodId,
+    ...(held.kind === 'managed' && held.scopesStatus !== 'unknown' ? { scopes: held.scopes } : {}), outputs: held.outputs };
 }
 // Asks the owner to make the connection in their browser, entering what it needs there and allowing the permissions
 // asked for.

@@ -139,7 +139,7 @@ test('他人が置いた区切りや置ききっていない区切りは値に�
     const recipients = await owner.client.recipients({ id: randomUUID(), ownerId: owner.actor.id }, false);
     const sealed = await sealValues([{ name: 'value', key: await newContentKey(),
       sealed: { iv: 'AAAAAAAAAAAAAAAA', content: { id, segments } } }], recipients, 1,
-      { values: [{ name: 'value', hidden: true, bytes }] });
+      { kind: 'values', values: [{ name: 'value', hidden: true, bytes }] });
     return s.c.custody.put(owner.actor, { id: randomUUID(), name: 'Taken ' + id, ownerId: owner.actor.id, content: sealed });
   };
   const theirs = await start(stranger, 100);
@@ -302,7 +302,7 @@ test('回収が一部だけ成功しても、そのアップロードの保存�
   const count = segmentBytes + 1;
   const sealed = await sealValues([{ name: 'value', key: await newContentKey(),
     sealed: { iv: 'AAAAAAAAAAAAAAAA', content: { id, segments: 2 } } }], await owner.client.recipients(target, false), 1,
-  { values: [{ name: 'value', hidden: true, bytes: count }] });
+  { kind: 'values', values: [{ name: 'value', hidden: true, bytes: count }] });
   await s.f.db.pool.query("UPDATE value_contents SET created_at=now()-interval '26 hours' WHERE id=$1", [id]);
   const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
   const remove = s.bucket.remove.bind(s.bucket);

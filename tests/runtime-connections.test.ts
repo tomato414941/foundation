@@ -7,7 +7,7 @@ import { Connections } from '../runtime/connections.js';
 import type { ConnectionBroker, Sources } from '../runtime/connections.js';
 import type { AwsConnectionProvider } from '../runtime/aws.js';
 import { ItemData, MethodDefinition } from '../shared/contracts.js';
-import { connectionOf } from '../server/resources.js';
+import { managedConnectionOf } from '../server/resources.js';
 import { AppMaterial, ConnectionMaterial, connectionMetadata, openConnection, sealedConnection } from '../shared/connections.js';
 import { canonical } from '../shared/digest.js';
 import { openValue } from '../shared/custody.js';
@@ -79,7 +79,8 @@ test('再認証が必要な接続は利用とトークン更新を再接続ま�
     const c = await f.storedConnection('Needs reconnection', 'reconnect');
     await assert.rejects(f.connections.outputs(c.id, c.sources, new AbortController().signal), { code: 'reconnect_required' });
     assert.equal(f.requests.length, 0);
-    assert.equal(ItemData.parse((await f.custody.read(f.owner.actor, c.id)).content.metadata).connection?.state, 'reconnect');
+    const kept = ItemData.parse((await f.custody.read(f.owner.actor, c.id)).content.metadata);
+    assert.equal(kept.kind === 'connection' && kept.connection.kind === 'managed' ? kept.connection.state : null, 'reconnect');
   } finally { await f.close(); }
 });
 
@@ -131,7 +132,8 @@ test('更新で権限が変わった接続も、そのまま更新して使う',
     assert.ok(Object.values(used.values).includes('broad-access'));
     const updated = await f.custody.get(c.id);
     assert.equal(updated.revision, 2);
-    assert.deepEqual(ItemData.parse(updated.metadata).connection?.scopes, ['read', 'write']);
+    const kept = ItemData.parse(updated.metadata);
+    assert.deepEqual(kept.kind === 'connection' && kept.connection.kind === 'managed' ? kept.connection.scopes : null, ['read', 'write']);
   } finally { await f.close(); }
 });
 
@@ -165,7 +167,7 @@ test('サービスが更新を断ったら結果を待たずに更新を終え�
     const c = await f.storedConnection();
     await assert.rejects(f.connections.outputs(c.id, c.sources, new AbortController().signal), { code: 'reconnect_required' });
     assert.equal(await f.operations.state(f.delegate.actor, c.id), null);
-    assert.equal(connectionOf(await f.resources.get(c.id))?.state, 'reconnect');
+    assert.equal(managedConnectionOf(await f.resources.get(c.id))?.state, 'reconnect');
     assert.deepEqual(await f.connections.reconcile(), []);
   } finally { await f.close(); }
 });

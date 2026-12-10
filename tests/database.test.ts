@@ -95,7 +95,7 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
   const owner = await f.person('Owner'), sender = await f.person('Sender');
   const kept = await f.keep(owner.actor, owner.actor.id, 'Kept value', 'kept-value');
   // The database as it was before: the value is a variable, sealed as one document, which says its size itself.
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='019-items';
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('019-items','026-item-kinds');
     ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
     UPDATE resource_custody SET content=jsonb_build_object('revision',content->'revision','updatedAt',content->'updatedAt',
       'metadata',jsonb_build_object('bytes',999),'sealed',content->'values'->0->'sealed');
@@ -117,7 +117,7 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
   await f.db.migrate(f.config, f.bucket);
   const c = await createContext(f.config, { db: f.db });
   const one = [{ name: 'value', hidden: true }], row = await c.resources.get(kept.id);
-  assert.deepEqual((await c.resources.view(owner.actor, row)).data, { values: [{ ...one[0], bytes: 10 }] });
+  assert.deepEqual((await c.resources.view(owner.actor, row)).data, { kind: 'values', values: [{ ...one[0], bytes: 10 }] });
   const current = await c.custody.read(owner.actor, kept.id);
   assert.equal(decode(await openItemValue(current.content, owner.keys)), 'kept-value');
   // What it says of the value matches what is sealed, so its holder's device seals it again as it is.
@@ -133,8 +133,9 @@ test('移行で変数を値が1つのアイテムにし、封じた内容を開�
 test('接続とアプリをアイテムに移行しても、元の名前と暗号化した内容、更新・実行の記録、譲渡の依頼を保つ', async t => {
   const f = await fixture(); t.after(f.close);
   const owner = await f.person('Owner'), receiver = await f.person('Receiver');
-  const held = { state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null,
+  const heldLegacy = { state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null,
     accountId: 'account-1', accountVerified: true, scopes: ['read'], scopesStatus: 'reported', outputs: ['ACCESS_TOKEN'] };
+  const held = { kind: 'managed', ...heldLegacy };
   const registered = { methodId: 'provider:oauth', clientId: 'client-1', generation: randomUUID() };
   const first = await f.keep(owner.actor, owner.actor.id, 'Account', 'first-tokens', 'connection', held),
     second = await f.keep(owner.actor, owner.actor.id, 'Account', 'second-tokens', 'connection', held),
@@ -147,8 +148,9 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   for (const [item, part, state] of [[second, 'connection', 'pending'], [application, 'application', 'approved']] as const) {
     const id = randomUUID(), current = await f.custody.read(owner.actor, item.id);
     const resealed = await resealItem(current.content, owner.keys, [{ publicKey: receiver.keys.publicKey }], current.content.revision + 1);
+    const metadata = part === 'connection' ? heldLegacy : registered;
     const input = { id: item.id, to, version: current.version, content: { revision: resealed.revision, updatedAt: resealed.updatedAt,
-      metadata: resealed.metadata[part]!, sealed: resealed.values[0]!.sealed } };
+      metadata, sealed: resealed.values[0]!.sealed } };
     const proposal = { kind: 'transfer', itemId: item.id, to };
     const operation = { name: 'resource.transfer', input, inputs: [] };
     const record = await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id);
@@ -169,16 +171,19 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   const renewal = randomUUID();
   await f.db.pool.query(`INSERT INTO connection_operations(id,resource_id,renewer_id,expected_revision,state,result)
     VALUES($1,$2,$3,1,'committed',$4)`, [renewal, first.id, owner.actor.id, JSON.stringify(before)]);
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='021-one-kind';
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('021-one-kind','022-names','026-item-kinds');
     ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
     DROP INDEX resources_name;
     UPDATE connection_operations SET result=jsonb_build_object('revision',result->'revision','updatedAt',result->'updatedAt',
-      'metadata',result->'metadata'->'connection','sealed',result->'values'->0->'sealed');
+      'metadata',(result->'metadata'->'connection')-'kind','sealed',result->'values'->0->'sealed');
     UPDATE resource_custody c SET content=jsonb_build_object('revision',c.content->'revision','updatedAt',c.content->'updatedAt',
-      'metadata',c.content->'metadata'->(c.content->'values'->0->>'name'),'sealed',c.content->'values'->0->'sealed')
+      'metadata',(c.content->'metadata'->(c.content->'values'->0->>'name'))-'kind','sealed',c.content->'values'->0->'sealed')
       FROM resources r WHERE r.id=c.resource_id AND (r.data ? 'connection' OR r.data ? 'application');
+    UPDATE resource_custody c SET content=jsonb_set(c.content,'{metadata}',(c.content->'metadata')-'kind')
+      FROM resources r WHERE r.id=c.resource_id AND NOT (r.data ? 'connection' OR r.data ? 'application');
     UPDATE resources SET kind=CASE WHEN data ? 'connection' THEN 'connection' ELSE 'app' END,
-      data=coalesce(data->'connection',data->'application') WHERE data ? 'connection' OR data ? 'application';
+      data=coalesce((data->'connection')-'kind',data->'application') WHERE data ? 'connection' OR data ? 'application';
+    UPDATE resources SET data=data-'kind' WHERE kind='item';
     ALTER TABLE resources ADD CONSTRAINT resources_kind_check CHECK (kind IN ('item','connection','service','method','app','object'));
     CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name) WHERE kind <> 'connection'`);
   await f.db.pool.query('UPDATE resources SET name=$2 WHERE id=$1', [plain.id, application.name]);
@@ -189,7 +194,7 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   for (const [id, name, result] of [
     [saved, 'app.save', { ...shown, id: application.id, kind: 'app', name: 'Client', data: { ...registered, fields: {} } }],
     [connected, 'connection.authorize', { ...shown, id: first.id, kind: 'connection', name: 'Account',
-      data: { ...held, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } }],
+      data: { ...heldLegacy, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } }],
   ] as const)
     await f.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record) VALUES($1,$2,$2,$3,'succeeded',$4)`,
       [id, owner.actor.id, name, await f.vault.encrypt(record(result), 'operation:' + id)]);
@@ -199,19 +204,21 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   const tokens = [{ name: 'connection', hidden: true, bytes: 12 }];
   const view = await c.resources.view(owner.actor, await c.resources.get(first.id));
   assert.equal(view.kind, 'item');
-  if (view.kind !== 'item') return;
-  assert.deepEqual([view.data.values, view.data.connection?.account, view.data.connection?.methodId, view.data.connection?.scopes],
+  if (view.kind !== 'item' || view.data.kind !== 'connection' || view.data.connection.kind !== 'managed') return;
+  assert.deepEqual([view.data.values, view.data.connection.account, view.data.connection.methodId, view.data.connection.scopes],
     [tokens, 'person@example.test', 'provider:oauth', ['read']]);
   assert.deepEqual((await c.resources.view(owner.actor, await c.resources.get(application.id))).data,
-    { values: [{ name: 'application', hidden: true, bytes: 13 }], application: { ...registered, fields: {} } });
-  assert.deepEqual((await c.resources.view(owner.actor, await c.resources.get(plain.id))).data, { values: [{ name: 'value', hidden: true, bytes: 11 }] });
+    { kind: 'application', values: [{ name: 'application', hidden: true, bytes: 13 }], application: { ...registered, fields: {} } });
+  assert.deepEqual((await c.resources.view(owner.actor, await c.resources.get(plain.id))).data,
+    { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 11 }] });
   assert.deepEqual((await c.resources.list(owner.actor, owner.actor.id, { query: 'Account' })).items.map(item => item.id).sort(),
     [first.id, second.id].sort());
   assert.deepEqual((await c.resources.list(owner.actor, owner.actor.id, { query: 'Client' })).items.map(({ id, name }) => [id, name]).sort(),
     [[application.id, 'Client'], [plain.id, 'Client']].sort());
   // What is sealed is what was sealed, and what the item says of it matches, so its holder's device seals it again.
   const current = await c.custody.read(owner.actor, first.id);
-  assert.deepEqual([current.content.values[0]!.sealed, current.content.metadata], [before.values[0]!.sealed, { values: tokens, connection: held }]);
+  assert.deepEqual([current.content.values[0]!.sealed, current.content.metadata],
+    [before.values[0]!.sealed, { kind: 'connection', values: tokens, connection: held }]);
   assert.equal(decode(await openValue(current.content, 'connection', owner.keys.privateKey, owner.keys.publicKey)), 'first-tokens');
   await c.custody.put(owner.actor, { id: first.id, name: 'Account', ownerId: owner.actor.id, version: current.version,
     content: await resealItem(current.content, owner.keys, await c.custody.recipients(await c.resources.get(first.id)), 2) });
@@ -219,8 +226,8 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
   const past = await Promise.all([saved, connected].map(id => c.operations.get(owner.actor, id)));
   assert.deepEqual(past.map(operation => operation.result), [
     { ...shown, id: application.id, kind: 'item', name: 'Client',
-      data: { values: [{ name: 'application', hidden: true, bytes: 13 }], application: { ...registered, fields: {} } } },
-    { ...shown, id: first.id, kind: 'item', name: 'Account', data: { values: tokens,
+      data: { kind: 'application', values: [{ name: 'application', hidden: true, bytes: 13 }], application: { ...registered, fields: {} } } },
+    { ...shown, id: first.id, kind: 'item', name: 'Account', data: { kind: 'connection', values: tokens,
       connection: { ...held, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } } },
   ]);
   await c.operations.runApprovedPending();
@@ -238,7 +245,7 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
 test('移行のあと、サービスに届くアイテムは同じ名前を持て、値だけのアイテムの名前は持ち主ごとに1つに保ち、アプリと同じ名前のアイテムも保つ', async t => {
   const f = await fixture(); t.after(f.close);
   const owner = await f.person('Owner');
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='022-names';
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('022-names','026-item-kinds');
     DROP INDEX resources_name;
     CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data ? 'application'))
       WHERE NOT data ? 'connection'`);
@@ -249,12 +256,15 @@ test('移行のあと、サービスに届くアイテムは同じ名前を持�
   await f.resources.insert(owner.actor.id, 'item', 'Client', application);
   await f.db.migrate(f.config, f.bucket);
   await f.db.migrate(f.config, f.bucket);
-  const entered = { values: [{ name: 'token', hidden: true, bytes: 0 }], method: 'openai:api_key' };
+  const entered = { kind: 'connection', values: [{ name: 'token', hidden: true, bytes: 0 }],
+    connection: { kind: 'entered', methodId: 'openai:api_key' } };
+  const plainNow = { kind: 'values', ...plain };
+  const appNow = { kind: 'application', ...application };
   await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
   await f.resources.insert(owner.actor.id, 'item', 'OpenAI', entered);
-  await f.resources.insert(owner.actor.id, 'item', 'OpenAI', plain);
-  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'OpenAI', plain), { code: '23505' });
-  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', application), { code: '23505' });
+  await f.resources.insert(owner.actor.id, 'item', 'OpenAI', plainNow);
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'OpenAI', plainNow), { code: '23505' });
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', appNow), { code: '23505' });
 });
 
 test('入力した値を1つの文書として持つアイテムや、それを運ぶ確認待ちの依頼が残る間は移行を止め、なくなると進める', async t => {
@@ -290,7 +300,7 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   const large = Buffer.alloc(1_500_000, 7);
   await f.keep(owner.actor, owner.actor.id, 'memo.md', 'an item that has the name already');
   // The database as it was: files kept readable in the bucket, under the keys their resources name.
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('024-values-kept-apart','025-content-segments');
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('024-values-kept-apart','025-content-segments','026-item-kinds');
     DROP TABLE value_content_segments; DROP TABLE value_contents; DROP FUNCTION release_content;
     ALTER TABLE resources ADD COLUMN private_data text;
     ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
@@ -319,7 +329,7 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   const memo = await f.resources.get(files[0]!.id);
   assert.equal(memo.kind, 'item');
   assert.equal(memo.name, 'memo.md (2)');
-  assert.deepEqual(memo.data, { values: [{ name: 'value', hidden: true, bytes: small.byteLength }] });
+  assert.deepEqual(memo.data, { kind: 'values', values: [{ name: 'value', hidden: true, bytes: small.byteLength }] });
   const reader = { segment: async (id: string, index: number) => f.contents.segment(owner.actor, id, index) };
   for (const [index, file] of files.entries()) {
     const content = await f.custody.get(file.id);
@@ -332,4 +342,133 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   assert.equal(await f.db.one("SELECT to_regclass('object_blobs') AS t").then(row => row!.t), null);
   await assert.rejects(f.db.pool.query("INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,'object','x','{}')",
     [randomUUID(), owner.actor.id]), { code: '23514' });
+});
+
+test('移行でアイテムを値・入力した接続・管理する接続・アプリに明示的に分け、記録と譲渡依頼と名前の一意性を保つ', async t => {
+  const f = await fixture(); t.after(f.close);
+  const owner = await f.person('Owner'), receiver = await f.person('Receiver');
+  const heldLegacy = { state: 'ready', methodId: 'provider:oauth', methodKind: 'oauth', generation: randomUUID(), appId: null,
+    accountId: 'account-1', accountVerified: true, scopes: ['read'], scopesStatus: 'reported', outputs: ['ACCESS_TOKEN'] };
+  const registered = { methodId: 'provider:oauth', clientId: 'client-1', generation: randomUUID() };
+  const plain = await f.keep(owner.actor, owner.actor.id, 'Plain', 'plain-secret');
+  const managed = await f.keep(owner.actor, owner.actor.id, 'OAuth', 'oauth-tokens', 'connection', { kind: 'managed', ...heldLegacy });
+  const app = await f.keep(owner.actor, owner.actor.id, 'Client', 'client-secret', 'application', registered);
+  const enteredId = randomUUID(), enteredValues = [{ name: 'token', hidden: true, bytes: 12 },
+    { name: 'projectId', hidden: false, text: 'proj_legacy' }];
+  const enteredContent = await resealItem(
+    { ...(await f.custody.read(owner.actor, plain.id)).content,
+      values: [{ name: 'token', sealed: (await f.custody.read(owner.actor, plain.id)).content.values[0]!.sealed }],
+      metadata: { kind: 'connection', values: enteredValues, connection: { kind: 'entered', methodId: 'openai:api_key' } } },
+    owner.keys, await f.custody.ownerRecipients(owner.actor.id), 1);
+  const beforeContext = await createContext(f.config, { db: f.db });
+  const entered = await beforeContext.custody.put(owner.actor, { id: enteredId, name: 'OpenAI', ownerId: owner.actor.id, content: enteredContent });
+  // Downgrade stored rows, custody metadata, connection_operations, a pending transfer, and historical operations to pre-026 shape.
+  const managedBefore = (await f.custody.read(owner.actor, managed.id)).content;
+  const legacyRenewal = { ...managedBefore, metadata: { values: managedBefore.metadata.values, connection: heldLegacy } };
+  const renewalId = randomUUID();
+  await f.db.pool.query(`INSERT INTO connection_operations(id,resource_id,renewer_id,expected_revision,state,result)
+    VALUES($1,$2,$3,1,'committed',$4)`, [renewalId, managed.id, owner.actor.id, JSON.stringify(legacyRenewal)]);
+  const transferId = randomUUID();
+  const transferResealed = await resealItem((await f.custody.read(owner.actor, entered.id)).content, owner.keys,
+    [{ publicKey: receiver.keys.publicKey }], 2);
+  const transferLegacy = { id: entered.id, to: receiver.actor.id, version: entered.version,
+    content: { ...transferResealed, metadata: { values: enteredValues, method: 'openai:api_key' } } };
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at)
+    VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`, [transferId, owner.actor.id, receiver.actor.id,
+    await f.vault.encrypt({ creatorActor: owner.actor, submission: null,
+      operation: { name: 'resource.transfer', input: transferLegacy, inputs: [] } }, 'request:' + transferId),
+    { kind: 'transfer', itemId: entered.id, to: receiver.actor.id }]);
+  const now = new Date().toISOString();
+  const baseView = { ownerId: owner.actor.id, kind: 'item', version: 1, createdAt: now, updatedAt: now, permissions: ['read'] };
+  const opIds = { plain: randomUUID(), entered: randomUUID(), managed: randomUUID(), app: randomUUID(),
+    connectedEntered: randomUUID(), connectedManaged: randomUUID() };
+  const opRows: Array<[string, string, unknown]> = [
+    [opIds.plain, 'item.save', { ...baseView, id: plain.id, name: 'Plain', data: { values: [{ name: 'value', hidden: true, bytes: 12 }] } }],
+    [opIds.entered, 'item.save', { ...baseView, id: entered.id, name: 'OpenAI', data: { values: enteredValues, method: 'openai:api_key',
+      connection: { state: 'ready', methodId: 'openai:api_key', methodKind: 'token', methodName: 'API key', appId: null, accountId: null,
+        accountVerified: false, scopes: [], scopesStatus: 'unknown', outputs: ['OPENAI_API_KEY'], account: '',
+        fields: { projectId: 'proj_legacy' }, settings: [], services: [{ id: 'openai', name: 'OpenAI' }] } } }],
+    [opIds.managed, 'item.save', { ...baseView, id: managed.id, name: 'OAuth', data: { values: [{ name: 'connection', hidden: true, bytes: 12 }],
+      connection: { ...heldLegacy, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } } }],
+    [opIds.app, 'app.save', { ...baseView, id: app.id, name: 'Client', data: { values: [{ name: 'application', hidden: true, bytes: 13 }],
+      application: { ...registered, fields: {} } } }],
+    [opIds.connectedEntered, 'connection.connect', { kind: 'connected', id: entered.id, metadata: { methodId: 'openai:api_key', methodKind: 'token' } }],
+    [opIds.connectedManaged, 'connection.connect', { kind: 'connected', id: managed.id, metadata: heldLegacy }],
+  ];
+  for (const [id, name, result] of opRows)
+    await f.db.pool.query(`INSERT INTO operations(id,owner_id,actor_id,name,state,record) VALUES($1,$2,$2,$3,'succeeded',$4)`,
+      [id, owner.actor.id, name, await f.vault.encrypt({ actor: owner.actor, input: { ownerId: owner.actor.id }, result,
+        proof: null, continuation: null, inFlight: false, submission: null }, 'operation:' + id)]);
+  await f.db.pool.query("DELETE FROM schema_migrations WHERE name='026-item-kinds'; DROP INDEX resources_name");
+  await f.db.pool.query("UPDATE resources SET data=jsonb_build_object('values',data->'values') WHERE id=$1", [plain.id]);
+  await f.db.pool.query("UPDATE resources SET data=jsonb_build_object('values',data->'values','method','openai:api_key') WHERE id=$1", [entered.id]);
+  await f.db.pool.query("UPDATE resources SET data=jsonb_build_object('values',data->'values','connection',((data->'connection')-'kind') || jsonb_build_object('account','person@example.test')) WHERE id=$1", [managed.id]);
+  await f.db.pool.query("UPDATE resources SET data=jsonb_build_object('values',data->'values','application',data->'application') WHERE id=$1", [app.id]);
+  await f.db.pool.query("UPDATE resource_custody SET content=jsonb_set(content,'{metadata}',jsonb_build_object('values',content->'metadata'->'values')) WHERE resource_id=$1", [plain.id]);
+  await f.db.pool.query("UPDATE resource_custody SET content=jsonb_set(content,'{metadata}',jsonb_build_object('values',content->'metadata'->'values','method','openai:api_key')) WHERE resource_id=$1", [entered.id]);
+  await f.db.pool.query("UPDATE resource_custody SET content=jsonb_set(content,'{metadata}',jsonb_build_object('values',content->'metadata'->'values','connection',(content->'metadata'->'connection')-'kind')) WHERE resource_id=$1", [managed.id]);
+  await f.db.pool.query("UPDATE resource_custody SET content=jsonb_set(content,'{metadata}',jsonb_build_object('values',content->'metadata'->'values','application',content->'metadata'->'application')) WHERE resource_id=$1", [app.id]);
+  await f.db.pool.query(`CREATE UNIQUE INDEX resources_name ON resources(owner_id,kind,name,(kind='item' AND data ? 'application'))
+    WHERE NOT (data ? 'connection' OR data ? 'method')`);
+
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  const c = await createContext(f.config, { db: f.db });
+
+  const plainView = await c.resources.view(owner.actor, await c.resources.get(plain.id));
+  assert.deepEqual(plainView.data, { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 12 }] });
+  const enteredView = await c.resources.view(owner.actor, await c.resources.get(entered.id));
+  assert.equal(enteredView.kind, 'item');
+  if (enteredView.kind !== 'item' || enteredView.data.kind !== 'connection') throw new Error('Expected entered connection.');
+  assert.equal(enteredView.data.connection.kind, 'entered');
+  assert.equal(enteredView.data.connection.methodId, 'openai:api_key');
+  assert.deepEqual(enteredView.data.connection.fields, { projectId: 'proj_legacy' });
+  const managedView = await c.resources.view(owner.actor, await c.resources.get(managed.id));
+  assert.equal(managedView.kind, 'item');
+  if (managedView.kind !== 'item' || managedView.data.kind !== 'connection' || managedView.data.connection.kind !== 'managed')
+    throw new Error('Expected managed connection.');
+  assert.equal(managedView.data.connection.account, 'person@example.test');
+  assert.equal(managedView.data.connection.state, 'ready');
+  const managedCustody = await c.custody.read(owner.actor, managed.id);
+  assert.deepEqual(managedCustody.content.metadata, { kind: 'connection', values: [{ name: 'connection', hidden: true, bytes: 12 }],
+    connection: { kind: 'managed', ...heldLegacy } });
+  const appView = await c.resources.view(owner.actor, await c.resources.get(app.id));
+  assert.equal(appView.kind, 'item');
+  if (appView.kind !== 'item' || appView.data.kind !== 'application') throw new Error('Expected application.');
+  assert.equal(appView.data.application.clientId, 'client-1');
+  const renewal = await f.db.one<{ result: typeof managedBefore }>('SELECT result FROM connection_operations WHERE id=$1', [renewalId]);
+  assert.deepEqual(renewal!.result, managedBefore);
+
+  // Historical operation results are upgraded to the discriminated shape without synthetic fields on entered connections.
+  const plainOp = (await c.operations.get(owner.actor, opIds.plain)).result as { data: Record<string, unknown> };
+  assert.deepEqual(plainOp.data, { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 12 }] });
+  const enteredOp = (await c.operations.get(owner.actor, opIds.entered)).result as { data: Record<string, unknown> };
+  assert.equal(enteredOp.data.kind, 'connection');
+  assert.deepEqual(enteredOp.data.connection, { kind: 'entered', methodId: 'openai:api_key', methodKind: 'token', methodName: 'API key',
+    services: [{ id: 'openai', name: 'OpenAI' }], account: '', outputs: ['OPENAI_API_KEY'], fields: { projectId: 'proj_legacy' }, settings: [] });
+  const managedOp = (await c.operations.get(owner.actor, opIds.managed)).result as { data: Record<string, unknown> };
+  assert.equal(managedOp.data.kind, 'connection');
+  assert.equal((managedOp.data.connection as Record<string, unknown>).kind, 'managed');
+  const appOp = (await c.operations.get(owner.actor, opIds.app)).result as { data: Record<string, unknown> };
+  assert.equal(appOp.data.kind, 'application');
+  assert.deepEqual((await c.operations.get(owner.actor, opIds.connectedEntered)).result,
+    { kind: 'connected', id: entered.id, metadata: { kind: 'entered', methodId: 'openai:api_key', methodKind: 'token' } });
+  assert.deepEqual((await c.operations.get(owner.actor, opIds.connectedManaged)).result,
+    { kind: 'connected', id: managed.id, metadata: { kind: 'managed', ...heldLegacy } });
+
+  // Pending transfer request carrying an entered connection succeeds when approved.
+  const approved = await c.requests.approve(receiver.actor, transferId);
+  assert.equal(approved.performed?.state, 'succeeded');
+  assert.equal((await c.resources.get(entered.id)).owner_id, receiver.actor.id);
+  const transferred = await c.custody.read(receiver.actor, entered.id);
+  assert.equal(decode(await openValue(transferred.content, 'token', receiver.keys.privateKey, receiver.keys.publicKey)), 'plain-secret');
+
+  // Uniqueness: duplicate connection names are allowed; plain values and applications remain unique in their own namespaces.
+  await f.resources.insert(owner.actor.id, 'item', 'OAuth', { kind: 'connection', values: [{ name: 'token', hidden: true, bytes: 0 }],
+    connection: { kind: 'entered', methodId: 'openai:api_key' } });
+  await f.resources.insert(owner.actor.id, 'item', 'Client', { kind: 'values', values: [{ name: 'value', hidden: true, bytes: 0 }] });
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Plain', { kind: 'values',
+    values: [{ name: 'value', hidden: true, bytes: 0 }] }), { code: '23505' });
+  await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', { kind: 'application',
+    values: [{ name: 'application', hidden: true, bytes: 0 }], application: registered }), { code: '23505' });
 });

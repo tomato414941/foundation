@@ -9,7 +9,7 @@ import { principal } from './authorization.js';
 import type { Custody } from './custody.js';
 import type { Queryable } from './database.js';
 import { fail } from './errors.js';
-import { connectionOf, serviceMethod } from './resources.js';
+import { managedConnectionOf, serviceMethod } from './resources.js';
 import type { ResourceRow } from './resources.js';
 
 type Permission = z.infer<typeof ConnectionSharePermission>;
@@ -19,7 +19,7 @@ export class ConnectionSharing {
   constructor(readonly custody: Custody) {}
 
   private async protection(row: ResourceRow, subjectId: string, change: Change, connection: Queryable) {
-    const held = connectionOf(row);
+    const held = managedConnectionOf(row);
     if (held?.state === 'reconnect')
       fail(409, 'reconnect_required', 'Reconnect this service before sharing it.');
     if (held?.state === 'uncertain')

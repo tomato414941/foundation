@@ -4,7 +4,7 @@ import type { Resources, ResourceRow } from './resources.js';
 import { SealedItem, carriedBytes, contentLimit, sealedBytes } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
-import { Id, ItemData, standingOf } from '../shared/contracts.js';
+import { Id, ItemData } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
 import { accountValue, keepsFields } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
@@ -25,7 +25,7 @@ export interface Recipient { id: string; name: string; publicKey: PublicEncrypti
 // What Foundation keeps of an item beside its sealed values. A connection's labels stay with it until a writer gives new
 // ones.
 function keptData(metadata: ItemMetadata, current: Record<string, JsonValue> | undefined, labels: ConnectionLabelValues | undefined) {
-  if (!metadata.connection) return metadata as Record<string, JsonValue>;
+  if (metadata.kind !== 'connection' || metadata.connection.kind !== 'managed') return metadata as Record<string, JsonValue>;
   const before = current?.connection && typeof current.connection === 'object' && !Array.isArray(current.connection)
     ? current.connection.account : undefined;
   return { ...metadata, connection: { ...(typeof before === 'string' ? { account: before } : {}), ...metadata.connection, ...labels } };
@@ -51,7 +51,8 @@ export class Custody {
     })) fail(400, 'invalid_content', 'Seal each hidden value of the item under its name.');
     if (carriedBytes(content.values) > contentLimit)
       fail(413, 'content_limit', 'An item carries up to ' + contentLimit + ' bytes. Keep a larger value apart from it.');
-    if ((metadata.data.connection || metadata.data.application) && content.values.some(entry => 'content' in entry.sealed))
+    if ((metadata.data.kind === 'application' || (metadata.data.kind === 'connection' && metadata.data.connection.kind === 'managed')) &&
+      content.values.some(entry => 'content' in entry.sealed))
       fail(400, 'invalid_content', 'Keep what a service gave in its item.');
     return metadata.data;
   }
@@ -63,8 +64,8 @@ export class Custody {
   // Values entered for a method are the method's fields: secret ones stay hidden, visible ones stay shown and valid,
   // and every active required field without a default is present.
   private async entered(metadata: ItemMetadata, connection: Queryable) {
-    if (!metadata.method) return;
-    const method = await this.resources.connectionMethod?.(metadata.method, connection);
+    if (metadata.kind !== 'connection' || metadata.connection.kind !== 'entered') return;
+    const method = await this.resources.connectionMethod?.(metadata.connection.methodId, connection);
     if (!method || !keepsFields(method)) fail(400, 'wrong_method', 'Name a method that takes the values entered for it.');
     const fields = method.config.fields, hasAccount = method.kind === 'token' && Boolean(method.config.account);
     const shown: Record<string, string> = {};
@@ -98,14 +99,16 @@ export class Custody {
   // An item uses the method its values were entered for; a connection its method, and the application it was made with;
   // an application its method.
   private async references(actor: Actor, id: string, metadata: ItemMetadata, connection: Queryable) {
-    const methodId = metadata.method ?? metadata.connection?.methodId ?? metadata.application?.methodId, appId = metadata.connection?.appId;
+    const methodId = metadata.kind === 'connection' ? metadata.connection.methodId
+      : metadata.kind === 'application' ? metadata.application.methodId : undefined;
+    const appId = metadata.kind === 'connection' && metadata.connection.kind === 'managed' ? metadata.connection.appId : null;
     const values = [
       ...(Id.safeParse(methodId).success ? [{ id: methodId!, permission: 'use' as const }] : []),
       ...(appId ? [{ id: appId, permission: 'reveal' as const }] : []),
     ];
     for (const value of values) {
       const row = await this.resources.get(value.id, connection);
-      if (value.permission === 'use' ? row.kind !== 'method' : row.kind !== 'item' || !('application' in row.data))
+      if (value.permission === 'use' ? row.kind !== 'method' : row.kind !== 'item' || row.data.kind !== 'application')
         fail(400, 'wrong_kind', 'Choose a matching connection method and application.');
       await this.resources.authorization.requireResource(actor, row, value.permission, connection);
     }
@@ -118,8 +121,10 @@ export class Custody {
     if (!pending) return;
     // A fresh, owner-approved authorization supersedes an ambiguous old token generation. Sealing the existing
     // generation again waits for its update.
-    if (pending.state !== 'uncertain' ||
-      ItemData.parse(next.metadata).connection?.generation === ItemData.parse(previous.metadata).connection?.generation)
+    const nextMeta = ItemData.parse(next.metadata), prevMeta = ItemData.parse(previous.metadata);
+    const nextGen = nextMeta.kind === 'connection' && nextMeta.connection.kind === 'managed' ? nextMeta.connection.generation : undefined;
+    const prevGen = prevMeta.kind === 'connection' && prevMeta.connection.kind === 'managed' ? prevMeta.connection.generation : undefined;
+    if (pending.state !== 'uncertain' || nextGen === prevGen)
       fail(409, 'connection_busy', 'Resolve the current token update or approve a new connection before changing it.');
     await connection.query("UPDATE connection_operations SET state='aborted',updated_at=now() WHERE id=$1", [pending.id]);
   }
@@ -208,9 +213,7 @@ export class Custody {
       if (current) {
         // What an item is to a service is decided when it is made. One that reaches a service goes on reaching one:
         // whether it keeps what was entered for its method or the tokens Foundation keeps follows the method.
-        const kindOf = (data: { method?: unknown; connection?: unknown; application?: unknown }) =>
-          data.method !== undefined || data.connection !== undefined ? 'connection' : standingOf(data);
-        if (current.kind !== 'item' || kindOf(current.data) !== kindOf(metadata))
+        if (current.kind !== 'item' || current.data.kind !== metadata.kind)
           fail(400, 'wrong_resource', 'Keep an item as the connection, the application or the values it was made as.');
         await this.resources.authorization.requireResource(actor, current, to ? 'transfer' : 'update', connection);
         if (!to && current.owner_id !== input.ownerId)

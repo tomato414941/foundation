@@ -31,15 +31,18 @@ const part = (data: Record<string, JsonValue>, name: 'connection' | 'application
   const value = data[name];
   return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
 };
-export const connectionOf = (row: Pick<ResourceRow, 'kind' | 'data'>) => row.kind === 'item' ? part(row.data, 'connection') : null;
-export const applicationOf = (row: Pick<ResourceRow, 'kind' | 'data'>) => row.kind === 'item' ? part(row.data, 'application') : null;
-// The method an item's values are used with, when they were entered for one.
-export const methodOf = (row: Pick<ResourceRow, 'kind' | 'data'>) =>
-  row.kind === 'item' && typeof row.data.method === 'string' ? row.data.method : null;
-// The method an item reaches its service through: the one its values were entered for, or the one its connection uses.
+export const connectionOf = (row: Pick<ResourceRow, 'kind' | 'data'>) =>
+  row.kind === 'item' && row.data.kind === 'connection' ? part(row.data, 'connection') : null;
+export const managedConnectionOf = (row: Pick<ResourceRow, 'kind' | 'data'>) => {
+  const connection = connectionOf(row);
+  return connection?.kind === 'managed' ? connection : null;
+};
+export const applicationOf = (row: Pick<ResourceRow, 'kind' | 'data'>) =>
+  row.kind === 'item' && row.data.kind === 'application' ? part(row.data, 'application') : null;
+// The method an item reaches its service through, whether entered or managed.
 export const serviceMethod = (row: Pick<ResourceRow, 'kind' | 'data'>) => {
   const held = connectionOf(row)?.methodId;
-  return methodOf(row) ?? (typeof held === 'string' ? held : null);
+  return typeof held === 'string' ? held : null;
 };
 export class Resources {
   readonly ownership = new Map<ResourceKindName, (row: ResourceRow) => Record<string, JsonValue>>();
@@ -127,20 +130,48 @@ export class Resources {
   }
   async view(actor: Actor, row: ResourceRow, permissions?: ActionName[]): Promise<ResourceView> {
     permissions ??= await this.authorization.actions(actor, row);
-    const connection = connectionOf(row) ?? await this.entered(row);
+    const connection = connectionOf(row);
     const data =
       row.kind === 'service' || row.kind === 'method'
-          ? { ...row.data, name: row.name }
-          : connection
-            ? await (async () => {
-                // What the method and the settings are called is read from the method, where these labels are kept.
-                const method = await this.connectionMethod?.(String(connection.methodId)) ?? null;
-                const fields = z.record(z.string(), z.string()).catch({}).parse(connection.fields);
-                return { ...row.data, connection: { ...connection, methodName: method?.name ?? '',
+        ? { ...row.data, name: row.name }
+        : connection
+          ? await (async () => {
+              // What the method and the settings are called is read from the method, where these labels are kept.
+              const methodId = String(connection.methodId);
+              const method = await this.connectionMethod?.(methodId) ?? null;
+              const services = (await this.connectionServices?.(actor, methodId)) ?? [];
+              if (connection.kind === 'entered') {
+                const shown = new Map(ItemValues.catch([]).parse(row.data.values).flatMap(value => value.hidden ? [] : [[value.name, value.text] as const]));
+                const fields = method && keepsFields(method) ? Object.fromEntries(method.config.fields
+                  .flatMap(field => field.secret === false && shown.get(field.name) ? [[field.name, shown.get(field.name)!]] : [])) : {};
+                return {
+                  ...row.data,
+                  connection: {
+                    kind: 'entered',
+                    methodId,
+                    methodKind: method && keepsFields(method) ? method.kind : 'token',
+                    methodName: method?.name ?? '',
+                    services,
+                    account: shown.get(accountValue) ?? '',
+                    outputs: method ? connectionMethod(method).outputs : [],
+                    fields,
+                    settings: method ? connectionSettings(method, fields) : [],
+                  },
+                };
+              }
+              const fields = z.record(z.string(), z.string()).catch({}).parse(connection.fields);
+              return {
+                ...row.data,
+                connection: {
+                  ...connection,
+                  account: typeof connection.account === 'string' ? connection.account : '',
+                  methodName: method?.name ?? '',
                   settings: method ? connectionSettings(method, fields) : [],
-                  services: (await this.connectionServices?.(actor, String(connection.methodId))) ?? [] } };
-              })()
-            : row.data;
+                  services,
+                },
+              };
+            })()
+          : row.data;
     return Resource.parse({
       id: row.id,
       ownerId: row.owner_id,
@@ -152,19 +183,6 @@ export class Resources {
       updatedAt: iso(row.updated_at),
       permissions,
     });
-  }
-  // What the readers of an item whose values were entered for a method see of its connection, read from the method and
-  // from the values the item shows: nothing of it is kept beside the item but the method's id.
-  private async entered(row: ResourceRow): Promise<Record<string, JsonValue> | null> {
-    const methodId = methodOf(row);
-    if (!methodId) return null;
-    const method = await this.connectionMethod?.(methodId) ?? null;
-    const shown = new Map(ItemValues.catch([]).parse(row.data.values).flatMap(value => value.hidden ? [] : [[value.name, value.text] as const]));
-    const fields = method && keepsFields(method) ? Object.fromEntries(method.config.fields
-      .flatMap(field => field.secret === false && shown.get(field.name) ? [[field.name, shown.get(field.name)!]] : [])) : {};
-    return { methodId, methodKind: method?.kind ?? 'token', account: shown.get(accountValue) ?? '', accountId: null, accountVerified: false,
-      scopes: [], scopesStatus: 'unknown', outputs: method ? connectionMethod(method).outputs : [], state: 'ready', appId: null,
-      ...(Object.keys(fields).length ? { fields } : {}) };
   }
   async list(
     actor: Actor,
@@ -183,7 +201,7 @@ export class Resources {
       SELECT * FROM resources WHERE owner_id IN (SELECT id FROM owners) AND ($2::text IS NULL OR kind=$2)
       AND ($3::text IS NULL OR name ILIKE '%' || replace(replace(replace($3,'\\','\\\\'),'%','\\%'),'_','\\_') || '%')
       AND ($4::uuid IS NULL OR id>$4)
-      AND ($7::text IS NULL OR kind='item' AND (data ? $7 OR $7='connection' AND data ? 'method')) ORDER BY id LIMIT $5`,
+      AND ($7::text IS NULL OR kind='item' AND data->>'kind'=$7) ORDER BY id LIMIT $5`,
       [ownerId, input.kind ?? null, input.query || null, input.after ?? null, limit + 1, input.includeOwned ?? false,
         input.holding ?? null],
     );

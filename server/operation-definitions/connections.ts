@@ -9,7 +9,7 @@ import type { Catalog } from '../catalog.js';
 import type { Custody } from '../custody.js';
 import { fail } from '../errors.js';
 import { DefinitionRegistry } from '../definitions.js';
-import { methodOf, serviceMethod } from '../resources.js';
+import { connectionOf, serviceMethod } from '../resources.js';
 import { keepsFields } from '../../shared/connections.js';
 import type { OperationServices } from '../builtin-definitions.js';
 import { keyholder } from './support.js';
@@ -57,17 +57,25 @@ export function defineConnections(definitions: DefinitionRegistry,
       (!input.resourceId && await resources.db.one('SELECT 1 FROM resources WHERE id=$1', [write.id])))
       fail(409, 'operation_changed', 'Save the item prepared by this operation.');
     if ('methodId' in input) {
-      const application = saved?.application;
+      const application = saved?.kind === 'application' ? saved.application : undefined;
       if (!application || application.methodId !== input.methodId || application.clientId !== input.clientId)
         fail(409, 'operation_changed', 'Save the application prepared by this operation.');
       await requireFields(who, input, application.fields);
     }
-    // An item is saved with the values the operation names, each hidden or shown as it says. It neither holds a connection
-    // nor is an application, and the method its values were entered for stays the one it had.
-    if ('values' in input && (!saved || saved.connection || saved.application ||
-      (saved.method ?? null) !== (input.resourceId ? methodOf(await resources.get(input.resourceId)) : null) ||
-      canonical(saved.values.map(({ name, hidden }) => ({ name, hidden }))) !== canonical(input.values)))
-      fail(409, 'operation_changed', 'Save the values named by this operation.');
+    // An item is saved with the values the operation names, each hidden or shown as it says. It holds either plain
+    // values or entered connection values for the same method it already had.
+    if ('values' in input) {
+      const enteredMethod = saved?.kind === 'connection' && saved.connection.kind === 'entered' ? saved.connection.methodId : null;
+      const existing = input.resourceId ? await resources.get(input.resourceId) : null;
+      const existingConnection = existing ? connectionOf(existing) : null;
+      const existingEntered = existingConnection?.kind === 'entered' && typeof existingConnection.methodId === 'string'
+        ? existingConnection.methodId : null;
+      if (!saved || (saved.kind !== 'values' && enteredMethod === null) ||
+        (existing && (existing.kind !== 'item' || (existing.data.kind !== 'values' && existingEntered === null))) ||
+        enteredMethod !== existingEntered ||
+        canonical(saved.values.map(({ name, hidden }) => ({ name, hidden }))) !== canonical(input.values))
+        fail(409, 'operation_changed', 'Save the values named by this operation.');
+    }
     return resources.view(who, await custody.put(who, write));
   };
   definitions.define('item.save', ItemSave, ['アイテムを保存する', 'Save an item'], keyholder,
@@ -105,24 +113,25 @@ export function defineConnections(definitions: DefinitionRegistry,
       complete: async (who, input, proof) => {
         await sameService(who, input);
         const method = await catalog.method(who, input.methodId), write = P.ProtectedWrite.parse(proof);
-        const saved = C.ItemData.safeParse(write.content.metadata).data, held = saved?.connection;
-        if (!saved || write.ownerId !== input.ownerId ||
+        const saved = C.ItemData.safeParse(write.content.metadata).data;
+        if (!saved || saved.kind !== 'connection' || write.ownerId !== input.ownerId ||
           write.name !== (input.name ?? method.name) || input.connectionId && write.id !== input.connectionId)
           fail(409, 'operation_changed', 'Save the connection approved by this operation.');
-        // What is entered for the method is saved as the values of the item, which names the method, and tokens
-        // Foundation keeps for it as the connection the item holds.
+        // What is entered for the method is saved as an entered connection with its fields as values, and tokens
+        // Foundation keeps for it as a managed connection.
         if (keepsFields(method)) {
-          if (saved.method !== input.methodId)
+          if (saved.connection.kind !== 'entered' || saved.connection.methodId !== input.methodId)
             fail(409, 'operation_changed', 'Save the connection approved by this operation.');
           await requireFields(who, input, Object.fromEntries(saved.values.flatMap(value => !value.hidden &&
             method.config.fields.some(field => field.name === value.name && field.secret === false) ? [[value.name, value.text]] : [])));
         } else {
-          if (!held || held.methodId !== input.methodId || held.methodKind !== method.kind ||
-            held.appId !== (input.appId ?? null) || held.state !== 'ready')
+          if (saved.connection.kind !== 'managed' || saved.connection.methodId !== input.methodId ||
+            saved.connection.methodKind !== method.kind ||
+            saved.connection.appId !== (input.appId ?? null) || saved.connection.state !== 'ready')
             fail(409, 'operation_changed', 'Save the connection approved by this operation.');
-          await requireFields(who, input, held.fields);
+          await requireFields(who, input, saved.connection.fields);
           if (input.scopes && (method.kind === 'oauth' || method.kind === 'ovh') &&
-            canonical([...selectScopes(method.config.scopes, input.scopes)].sort()) !== canonical([...held.scopes].sort()))
+            canonical([...selectScopes(method.config.scopes, input.scopes)].sort()) !== canonical([...saved.connection.scopes].sort()))
             fail(409, 'operation_changed', 'Save the service permissions approved by this operation.');
         }
         // Its users, when approved with it, are let in once it is saved; the device that saved it seals it for them.
@@ -131,6 +140,7 @@ export function defineConnections(definitions: DefinitionRegistry,
           if (input.users) await relations.openers(who, saved, input.users, connection);
           return saved;
         });
-        return { kind: 'connected', id: row.id, metadata: held ?? { methodId: input.methodId, methodKind: method.kind } };
+        return { kind: 'connected', id: row.id,
+          metadata: saved.connection.kind === 'managed' ? saved.connection : { kind: 'entered', methodId: input.methodId, methodKind: method.kind } };
       } });
 }

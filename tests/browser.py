@@ -995,7 +995,7 @@ class BrowserTests(unittest.TestCase):
                 print("Rendered " + service + " connection: " + page.locator("main").inner_text(), flush=True)
                 page.get_by_role("button", name="接続する", exact=True).click()
                 expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
-                expect(page.get_by_text("接続済み", exact=True)).to_be_visible()
+                expect(page.get_by_role("link", name="APIキーを変更", exact=True)).to_be_visible()
                 expect(page.get_by_text(service, exact=True)).to_be_visible()
 
     def test_RailwayのAPIトークンとプロジェクトトークンを登録し再接続する(self):
@@ -1152,7 +1152,9 @@ class BrowserTests(unittest.TestCase):
         page.get_by_label("APIキー", exact=True).fill("one-entry-test-key")
         page.get_by_role("button", name="接続する", exact=True).click()
         saved = self.saved_connection(page, "CloudRift")
-        self.assertEqual(saved["data"]["method"], "cloudrift:api_key")
+        self.assertEqual(saved["data"]["kind"], "connection")
+        self.assertEqual(saved["data"]["connection"]["kind"], "entered")
+        self.assertEqual(saved["data"]["connection"]["methodId"], "cloudrift:api_key")
         self.assertEqual([value["name"] for value in saved["data"]["values"]], ["token"])
         page.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
         self.select(page, "サービス", "指定しない")
@@ -1162,7 +1164,7 @@ class BrowserTests(unittest.TestCase):
         page.get_by_role("button", name="作成", exact=True).click()
         expect(page.get_by_role("heading", name="Any values", exact=True)).to_be_visible()
         plain = page.request.get(ORIGIN + "/api/resources/" + page.url.rsplit("/", 1)[1]).json()
-        self.assertNotIn("method", plain["data"])
+        self.assertEqual(plain["data"]["kind"], "values")
 
     def test_CloudRiftのAPIキーを画面で保存し同じ接続を更新する(self):
         page, principal = self.passkey_account("CloudRift connection owner")

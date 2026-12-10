@@ -68,6 +68,7 @@ export async function connectionMetadata(state: ConnectionState) {
   const facts = connectionFacts(state), { outputs } = connectionMethod(state.method);
   const fields = state.method.kind !== 'aws' && state.fields ? visibleConnectionFields(state.method.config.fields, state.fields) : {};
   return ConnectionMetadata.parse({
+    kind: 'managed',
     methodId: state.methodId, methodKind: state.method.kind, generation: state.generation, appId: state.appId,
     accountId: facts.accountVerified ? facts.accountId : null,
     accountVerified: facts.accountVerified,
@@ -80,9 +81,9 @@ export async function connectionMetadata(state: ConnectionState) {
 // What is kept beside the sealed tokens of an item that holds this connection, or beside an application's credentials:
 // each is the item's one hidden value, as large as what is sealed.
 export const connectionItem = (connection: z.infer<typeof ConnectionMetadata>, bytes: Uint8Array): ItemMetadata =>
-  ItemData.parse({ values: [{ name: connectionValue, hidden: true, bytes: bytes.byteLength }], connection });
+  ItemData.parse({ kind: 'connection', values: [{ name: connectionValue, hidden: true, bytes: bytes.byteLength }], connection });
 export const applicationItem = (application: z.infer<typeof ApplicationMetadata>, bytes: Uint8Array): ItemMetadata =>
-  ItemData.parse({ values: [{ name: applicationValue, hidden: true, bytes: bytes.byteLength }], application });
+  ItemData.parse({ kind: 'application', values: [{ name: applicationValue, hidden: true, bytes: bytes.byteLength }], application });
 
 // Whether what is entered for a method is kept as the values of an item: the fields a person or a machine enters, which
 // Foundation neither obtains nor renews at the service.
@@ -148,6 +149,8 @@ export function withMethod(kept: unknown, methodId: unknown, method: MethodDescr
   return state.data;
 }
 // A connection opened with the method its item names.
-export const openConnection = (bytes: Uint8Array, metadata: Record<string, unknown>, method: MethodDescription) =>
-  withMethod(JSON.parse(decode(bytes)), ItemData.parse(metadata).connection?.methodId, method);
+export function openConnection(bytes: Uint8Array, metadata: Record<string, unknown>, method: MethodDescription) {
+  const parsed = ItemData.parse(metadata);
+  return withMethod(JSON.parse(decode(bytes)), parsed.kind === 'connection' ? parsed.connection.methodId : undefined, method);
+}
 

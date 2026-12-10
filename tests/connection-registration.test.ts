@@ -211,8 +211,10 @@ test('間違ったアプリ認証は利用時に失敗し、修正して保存�
   const rejected = await f.http(saved.id, 'OVH_ACCESS_TOKEN', 'https://ca.api.ovh.com/1.0/vps');
   assert.equal(rejected?.error?.code, 'authorization_failed');
   const previous = await f.client.read(app.id), material = await f.client.application(previous.content);
+  const appData = ItemData.parse(previous.content.metadata);
+  if (appData.kind !== 'application') throw new Error('Expected an application.');
   await f.client.saveApplication({ id: app.id, ownerId: app.ownerId }, app.name,
-    encode(canonical({ ...material, clientSecret: 'correct-secret' })), ItemData.parse(previous.content.metadata).application!, { previous });
+    encode(canonical({ ...material, clientSecret: 'correct-secret' })), appData.application, { previous });
   await f.saveConnection({ methodId: 'ovh:client_credentials', appId: app.id, connectionId: saved.id });
   assert.equal((await f.http(saved.id, 'OVH_ACCESS_TOKEN', 'https://ca.api.ovh.com/1.0/vps'))?.ok, true);
 });

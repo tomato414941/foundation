@@ -383,11 +383,12 @@ async function keep(client: Client, args: Arguments, owner: string) {
   // whose tokens Foundation keeps. Prefer an item of the same kind when both share a name.
   const candidates: ItemView[] = [];
   for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
-    if (item.kind === 'item' && item.name === name && !item.data.application && (item.data.method || !item.data.connection))
+    if (item.kind === 'item' && item.name === name &&
+      (item.data.kind === 'values' || (item.data.kind === 'connection' && item.data.connection.kind === 'entered')))
       candidates.push(item);
   const existing = args.values.method
-    ? (candidates.find(item => item.data.method) ?? candidates[0])
-    : (candidates.find(item => !item.data.method) ?? candidates[0]);
+    ? (candidates.find(item => item.data.kind === 'connection') ?? candidates[0])
+    : (candidates.find(item => item.data.kind === 'values') ?? candidates[0]);
   // The values are sealed on this machine for everyone Foundation lists as able to open the item. A hidden value the
   // item holds and is not given again stays as it is sealed, which takes this machine being able to open it.
   const { custody } = await privateClient(client), previous = existing ? await custody.latest(existing.id) : undefined;
@@ -404,8 +405,9 @@ async function keep(client: Client, args: Arguments, owner: string) {
   if (!values.length) throw new Error('Give the values to keep with --file, --stdin, --hidden or --shown.');
   // The method the item's values are used with stays with it, unless another is named: its fields are the values of
   // those names, and it says what a command is given of them.
+  const existingMethod = existing?.data.kind === 'connection' ? existing.data.connection.methodId : undefined;
   await output(await custody.saveItem({ id: existing?.id ?? randomUUID(), ownerId: owner }, name, values,
-    { previous, method: args.values.method ?? existing?.data.method }), args);
+    { previous, method: args.values.method ?? existingMethod }), args);
 }
 
 async function main(argv: string[]) {
@@ -525,13 +527,14 @@ async function main(argv: string[]) {
       return finish(operations, await operations.perform({ name: 'connection.connect', input }, { fields }), false);
     }
     if (mayMake && connectionMethod(chosen.method).browserAuthorization) {
+      const existingManaged = again?.data.connection.kind === 'managed' ? again.data.connection : null;
       const appId = !connectionMethod(chosen.method).requiresApp ? null
-        : again?.data.connection.appId && !args.values.app ? again.data.connection.appId
+        : existingManaged?.appId && !args.values.app ? existingManaged.appId
         : await ownerApplication(client, connectionOwnerId, chosen.method, args.values.app);
       if (appId !== undefined) {
         const operations = await operationClient(client);
         const input = connectionInput({ ownerId: connectionOwnerId, method: chosen.method, name: again?.name ?? chosen.method.defaultName,
-          connectionId: again?.id, appId, scopes: args.values.scope ?? again?.data.connection.scopes,
+          connectionId: again?.id, appId, scopes: args.values.scope ?? existingManaged?.scopes,
           fields: again?.data.connection.fields });
         return finish(operations, await operations.perform({ name: 'connection.connect', input }), !!args.values.wait);
       }
@@ -600,7 +603,8 @@ async function main(argv: string[]) {
     const id = Id.parse(requireArgument(args.positionals[0], 'Supply the item ID.'));
     const { custody } = await privateClient(client), saved = await custody.read(id);
     const kept = ItemData.parse(saved.content.metadata);
-    if (kept.connection || kept.application) throw new Error('Choose an item of values. Tokens kept for a connection are used with exec.');
+    if (kept.kind === 'application' || (kept.kind === 'connection' && kept.connection.kind === 'managed'))
+      throw new Error('Choose an item of values. Tokens kept for a connection are used with exec.');
     // A value is written a piece at a time, so that one kept apart from its item is never whole in memory.
     const pieces = custody.itemPieces(saved.content, args.values.value);
     if (args.values.output) await download(pieces, args.values.output, !!args.values.force);
