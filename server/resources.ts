@@ -46,8 +46,8 @@ export const serviceMethod = (row: Pick<ResourceRow, 'kind' | 'data'>) => {
 };
 export class Resources {
   readonly ownership = new Map<ResourceKindName, (row: ResourceRow) => Record<string, JsonValue>>();
-  connectionServices?: (actor: Actor, methodId: string) => Promise<Array<{ id: string; name: string }>>;
-  connectionMethod?: (methodId: string, connection?: Queryable) => Promise<MethodDescription | null>;
+  connectionServices?: (methodId: string) => Array<{ id: string; name: string }>;
+  connectionMethod?: (methodId: string) => MethodDescription | null;
   constructor(
     readonly db: Database,
     readonly authorization: Authorization,
@@ -131,15 +131,12 @@ export class Resources {
   async view(actor: Actor, row: ResourceRow, permissions?: ActionName[]): Promise<ResourceView> {
     permissions ??= await this.authorization.actions(actor, row);
     const connection = connectionOf(row);
-    const data =
-      row.kind === 'service' || row.kind === 'method'
-        ? { ...row.data, name: row.name }
-        : connection
-          ? await (async () => {
-              // What the method and the settings are called is read from the method, where these labels are kept.
-              const methodId = String(connection.methodId);
-              const method = await this.connectionMethod?.(methodId) ?? null;
-              const services = (await this.connectionServices?.(actor, methodId)) ?? [];
+    const data = connection
+      ? (() => {
+          // What the method and the settings are called is read from the method, where these labels are kept.
+          const methodId = String(connection.methodId);
+          const method = this.connectionMethod?.(methodId) ?? null;
+          const services = this.connectionServices?.(methodId) ?? [];
               if (connection.kind === 'entered') {
                 const shown = new Map(ItemValues.catch([]).parse(row.data.values).flatMap(value => value.hidden ? [] : [[value.name, value.text] as const]));
                 const fields = method && keepsFields(method) ? Object.fromEntries(method.config.fields

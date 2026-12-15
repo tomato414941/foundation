@@ -165,7 +165,7 @@ test('同時に編集された項目を上書きせず、最新の値を保持�
   const f = await fixture();
   t.after(f.close);
   const owner = await f.person();
-  const resource = await f.resources.insert(owner.actor.id, 'service', 'Service', {});
+  const resource = await f.resources.insert(owner.actor.id, 'item', 'Item', { kind: 'values', values: [] });
   await f.resources.update(resource, { name: 'Latest' });
   await assert.rejects(f.resources.update(resource, { name: 'Stale' }), { code: 'changed' });
   assert.equal((await f.resources.get(resource.id)).name, 'Latest');

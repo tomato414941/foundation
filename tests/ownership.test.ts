@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture } from './support.js';
+import { fixture, sealItemValue } from './support.js';
 
 test('所有の始まりを、作ったときと持ち主が変わるたびに記録する', async (t) => {
   const f = await fixture();
@@ -11,11 +11,12 @@ test('所有の始まりを、作ったときと持ち主が変わるたびに�
     (await f.db.one<{ owned_at: Date | null }>(`SELECT owned_at FROM ${table} WHERE id=$1`, [id]))!.owned_at?.toISOString() ?? null;
   const recorded = async (id: string) => (await f.db.one<{ created_at: Date }>(
     "SELECT created_at FROM audit_log WHERE action='resource.receive' AND target_id=$1", [id]))!.created_at.toISOString();
-  const kept = await f.resources.insert(owner.actor.id, 'service', 'kept.txt', { name: 'kept.txt', methods: {} });
+  const kept = await f.keep(owner.actor, owner.actor.id, 'kept.txt', 'value');
   assert.equal(await owned('resources', kept.id), kept.created_at.toISOString());
   assert.equal(await owned('principals', owner.actor.id), null);
   assert.equal(await owned('principals', team.id), (await f.principals.get(team.id)).created_at.toISOString());
-  await f.relations.transfer(owner.actor, kept.id, team.id);
+  await f.custody.transfer(owner.actor, team.id, { id: kept.id, name: kept.name, ownerId: team.id, version: kept.version,
+    content: await sealItemValue('value', await f.custody.ownerRecipients(team.id), 2) });
   assert.equal(await owned('resources', kept.id), await recorded(kept.id));
   const device = await f.principals.create('Device', null);
   assert.equal(await owned('principals', device.id), null);

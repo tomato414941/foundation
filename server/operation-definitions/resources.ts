@@ -6,52 +6,18 @@ import { DefinitionRegistry } from '../definitions.js';
 import type { OperationServices } from '../builtin-definitions.js';
 import { idInput, withId, ok } from './support.js';
 
-const CREATED: Record<string, readonly [string, string]> = {
-  service: ['サービス定義を作る', 'Create a service definition'],
-  method: ['接続方法を作る', 'Create a connection method'],
-};
-
-export function defineResources(definitions: DefinitionRegistry, services: Pick<OperationServices, 'authorization' | 'resources' | 'catalog' | 'relations' | 'custody'>) {
-  const { authorization, resources, catalog, relations, custody } = services;
+export function defineResources(definitions: DefinitionRegistry, services: Pick<OperationServices, 'authorization' | 'resources' | 'relations' | 'custody'>) {
+  const { authorization, resources, relations, custody } = services;
   const bind = definitions.bind.bind(definitions);
-  definitions.define('resource.create', z.object({ ownerId: C.Id, resource: C.NewResource }).strict(),
-    input => CREATED[String((input.resource as Record<string, C.JsonValue>)?.kind)] ?? ['項目を作る', 'Create an item'],
-    async (who, { ownerId: owner, resource: body }) => {
-      const row = body.kind === 'service'
-        ? await catalog.createService(who, owner, body.name, body.definition)
-        : await (async () => {
-            if (!(await authorization.canCreate(who, owner, 'method')))
-              fail(403, 'forbidden', 'You cannot create this connection method.');
-            return resources.insert(owner, 'method', body.name, C.MethodDefinition.parse({
-              ...body.definition, name: body.name }) as unknown as Record<string, C.JsonValue>);
-          })();
-      return resources.view(who, row);
-    });
-  bind({ name: 'resource.create', method: 'POST', path: '/api/principals/:id/resources', schema: { params: C.IdParams,
-    body: C.NewResource, response: { 201: C.Resource } }, input: (params, body) => ({ ownerId: params.id, resource: body }), status: 201 });
   definitions.define('resource.update', z.object({ id: C.Id, changes: C.UpdateResource }).strict(),
     ['項目を変更する', 'Change an item'], async (who, { id, changes: body }) => {
       let row = await resources.get(id);
       await authorization.requireResource(who, row, 'update');
       if (body.version !== row.version) fail(409, 'changed', 'This item changed. Reload it before saving.');
-      const fields = ['version', 'name', ...(['service', 'method'].includes(row.kind) ? ['definition'] : [])];
-      if (Object.keys(body).some(field => !fields.includes(field)))
-        fail(400, 'invalid_input', 'Choose fields that can be edited for this item.');
-      if (body.name && body.name !== row.name) await authorization.requireResource(who, row, 'rename');
-      if (body.definition) {
-        if (row.kind === 'service') {
-          row = await resources.db.transaction(async connection => {
-            await connection.query('SELECT pg_advisory_xact_lock(736023747)');
-            const definition = await catalog.prepareDefinition(who, row.owner_id, C.ServiceInputDefinition.parse(body.definition), connection);
-            const updated = await resources.update(row, { data: definition, ...(body.name ? { name: body.name } : {}) }, connection);
-            await resources.references(row.id, Object.values(definition.methods).filter(id => !catalog.methods.has(id)), connection); return updated;
-          });
-        } else if (row.kind === 'method') {
-          const definition = C.MethodDefinition.parse({ ...body.definition, name: body.name ?? row.name });
-          row = await resources.update(row, { data: definition, ...(body.name ? { name: body.name } : {}) });
-        } else fail(400, 'wrong_kind', 'This item does not have an editable definition.');
+      if (body.name && body.name !== row.name) {
+        await authorization.requireResource(who, row, 'rename');
+        row = await resources.rename(who, row, body.name);
       }
-      if (body.name && body.name !== row.name) row = await resources.rename(who, row, body.name);
       return resources.view(who, row);
     });
   bind({ name: 'resource.update', method: 'PATCH', path: '/api/resources/:id', schema: { params: C.IdParams,
@@ -67,7 +33,6 @@ export function defineResources(definitions: DefinitionRegistry, services: Pick<
     const row = await resources.get(input.id);
     await authorization.requireResource(who, row, 'transfer');
     if (input.content) {
-      if (row.kind !== 'item') fail(400, 'wrong_content', 'Only items carry their content when passed on.');
       return resources.view(who, await custody.transfer(who, input.to,
         { id: row.id, name: row.name, ownerId: input.to, version: input.version, content: input.content }));
     }

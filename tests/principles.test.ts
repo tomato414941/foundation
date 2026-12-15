@@ -32,12 +32,6 @@ const ways = {
   // An API key entered for a connection.
   connection: { standing: 'connection', deposit: async (f: Flow, name: string) =>
     item(f, (await f.saveConnection({ methodId: 'cloudrift:api_key', name, fields: { token: 'the-same-token' } })).id) },
-  // An API key entered for a connection through a connection method of the name given.
-  method: { standing: 'connection', deposit: async (f: Flow, name: string) => {
-    const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
-      body: { kind: 'method', name, definition: await f.method('cloudrift:api_key') } }, Resource);
-    return item(f, (await f.saveConnection({ methodId: method.id, fields: { token: 'the-same-token' } })).id);
-  } },
   // A connection whose tokens Foundation obtains with an application's credentials, and keeps.
   tokens: { standing: 'connection', deposit: async (f: Flow, name: string) => {
     const application = await f.saveApp('shopify:client_credentials', 'Application', { shop: 'example' });
@@ -123,18 +117,16 @@ test('封をする種類のそれぞれを、その種類を作る預け方で�
 test('つなぎかけの接続の進み具合は、接続とつなぎ方の名前や説明を入れずに封をする', async () => {
   const f = await flowFixture();
   try {
-    const name = 'ベータ, the second name', description = 'A description given here.';
+    const name = 'ベータ, the second name';
     const definition = await f.method('openrouter:oauth');
     if (definition.kind !== 'oauth') throw new Error('Expected an OAuth method.');
-    const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
-      body: { kind: 'method', name, definition: { ...definition, config: { ...definition.config, hint: description } } } }, Resource);
     const store = new RemoteFlowStore(f.client);
     const operations = new OperationClient(f.client, new ConnectionClient(f.client, store, f.transport, 'cli'));
     const progress = await operations.perform({ name: 'connection.connect', input: { ownerId: f.owner.actor.id,
-      methodId: method.id, name } });
+      methodId: 'openrouter:oauth', name } });
     if (!('flow' in progress)) throw new Error('Expected a connection being made.');
     const sealed = JSON.stringify(await store.records.get(progress.flow.id, z.unknown()));
-    assert.equal(sealed.includes(name) || sealed.includes(description), false);
+    assert.equal(sealed.includes(name) || sealed.includes(definition.name) || (!!definition.config.hint && sealed.includes(definition.config.hint)), false);
   } finally { await f.close(); }
 });
 

@@ -1,8 +1,6 @@
 import type { ResourceKindName, ResourceView } from '../../shared/contracts';
 export const sections = {
   items: 'item',
-  definitions: 'service',
-  methods: 'method',
 } as const;
 export type Section = keyof typeof sections;
 export const hasSection = (kind: ResourceKindName) => Object.values(sections).some(value => value === kind);

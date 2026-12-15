@@ -512,3 +512,53 @@ test('移行でアカウント統合用の列と未完了の統合チャレン�
   const remaining = await f.db.all<{ id: string }>('SELECT id FROM challenges ORDER BY id');
   assert.deepEqual(remaining.map(row => row.id), [normalEmailChallenge]);
 });
+
+test('移行でカスタムサービス・接続方法が残っていれば止め、なければkindをitemのみに制限する', async t => {
+  const f = await fixture(); t.after(f.close);
+  const owner = await f.person('Owner');
+  const applied = async () => !!await f.db.one("SELECT 1 FROM schema_migrations WHERE name='028-no-custom-services-methods'");
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='028-no-custom-services-methods';
+    ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
+    ALTER TABLE resources ADD CONSTRAINT resources_kind_check CHECK (kind IN ('item','service','method'))`);
+
+  // Rejects when a custom service or method row exists.
+  const customService = randomUUID();
+  await f.db.pool.query(
+    `INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,'service','Custom','{"name":"Custom","methods":{}}')`,
+    [customService, owner.actor.id],
+  );
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /custom service or method/);
+  assert.equal(await applied(), false);
+  await f.db.pool.query('DELETE FROM resources WHERE id=$1', [customService]);
+
+  // Rejects when an item references a custom method UUID in connection.methodId or application.methodId.
+  const customMethodId = randomUUID();
+  const connItem = randomUUID();
+  await f.db.pool.query(
+    `INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,'item','Legacy conn',$3)`,
+    [connItem, owner.actor.id, JSON.stringify({ kind: 'connection', values: [], connection: { kind: 'entered', methodId: customMethodId } })],
+  );
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /custom method UUID/);
+  assert.equal(await applied(), false);
+  await f.db.pool.query('DELETE FROM resources WHERE id=$1', [connItem]);
+
+  const appItem = randomUUID();
+  await f.db.pool.query(
+    `INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,'item','Legacy app',$3)`,
+    [appItem, owner.actor.id, JSON.stringify({ kind: 'application', values: [], application: { methodId: customMethodId, clientId: 'c', generation: randomUUID() } })],
+  );
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /custom method UUID/);
+  assert.equal(await applied(), false);
+  await f.db.pool.query('DELETE FROM resources WHERE id=$1', [appItem]);
+
+  // Succeeds idempotently when clean and enforces kind = 'item'.
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  assert.equal(await applied(), true);
+  for (const kind of ['service', 'method']) {
+    await assert.rejects(
+      f.db.pool.query(`INSERT INTO resources(id,owner_id,kind,name,data) VALUES($1,$2,$3,'x','{}')`, [randomUUID(), owner.actor.id, kind]),
+      { code: '23514' },
+    );
+  }
+});

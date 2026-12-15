@@ -56,7 +56,7 @@ Usage: foundation <command> [options]
   connect wait ID                      Wait for the owner to finish a requested connection
   connect continue ID                  Finish a connection this machine started, or one a browser could not
                                        finish that this machine may make
-  list [QUERY] [--kind KIND] [--owner ID]
+  list [QUERY] [--owner ID]
                                        Show what this machine may read, of its own and of those it acts for:
                                        IDs, names and kinds, and the services, methods, permissions and outputs
                                        of connections, never values. QUERY keeps those whose ID, name, value
@@ -80,7 +80,6 @@ Options:
   --owner ID             The principal that owns a new item, that connect asks (by default the
                          one delegating to this machine), whose items export writes, or the only
                          one whose things list shows
-  --kind KIND            The kind list shows, such as item or method (by default every kind)
   --needs NAME           Output a requested connection must give, such as RUNPOD_API_KEY (repeatable)
   --method ID            Connection method a request asks for or a connection found was made with, or the
                          one an item's values are used with
@@ -134,7 +133,6 @@ const options = {
   key: textOption,
   origin: textOption,
   owner: textOption,
-  kind: textOption,
   principal: textOption,
   to: textOption,
   message: textOption,
@@ -382,7 +380,7 @@ async function keep(client: Client, args: Arguments, owner: string) {
   // The values go into the item of that name that keeps values: not one that is an application, or holds a connection
   // whose tokens Foundation keeps. Prefer an item of the same kind when both share a name.
   const candidates: ItemView[] = [];
-  for await (const item of heldBy(client, owner, { kind: 'item', query: name }))
+  for await (const item of heldBy(client, owner, { query: name }))
     if (item.kind === 'item' && item.name === name &&
       (item.data.kind === 'values' || (item.data.kind === 'connection' && item.data.connection.kind === 'entered')))
       candidates.push(item);
@@ -508,7 +506,7 @@ async function main(argv: string[]) {
       : await existingConnections(client, { owner: connectionOwnerId, canListOwner: !!connectionOwnerView,
         service: chosen.service, methodId: args.values.method, outputs: wanted, scopes: args.values.scope ?? [] });
     // Of several that fit, which is meant is the caller's to say: the one for the account or permissions it needs.
-    if (found.length > 1) throw new Error('Several ' + chosen.service.name + ' connections fit. Use the one you need by its ID, ' +
+    if (found.length > 1) throw new Error('Several ' + (chosen.service?.name ?? chosen.method.name) + ' connections fit. Use the one you need by its ID, ' +
       'keep those of a method with --method or with a permission with --scope, or add --new to ask for another: ' +
       found.map(connection => {
         const shown = connectionOutput(connection);
@@ -587,7 +585,7 @@ async function main(argv: string[]) {
     return 0;
   }
   if (command === 'list') {
-    const found = await holdings(client, { query: args.positionals[0], kind: args.values.kind,
+    const found = await holdings(client, { query: args.positionals[0],
       owner: args.values.owner === undefined ? undefined : owner });
     // One thing to a line, so that the list is read and searched as it is, and is still one JSON value.
     const body = found.length ? '[\n' + found.map(item => JSON.stringify(item)).join(',\n') + '\n]\n' : '[]\n';

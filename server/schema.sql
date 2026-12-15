@@ -51,7 +51,7 @@ CREATE TABLE resources (
   owner_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
   -- When it came to its owner, kept by stamp_owned_at.
   owned_at timestamptz NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('item','service','method')),
+  kind text NOT NULL CHECK (kind = 'item'),
   name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200),
   data jsonb NOT NULL,
   version integer NOT NULL DEFAULT 1,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { publicAddress, publicUrl } from '../server/transport.js';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { Resource, connectionOf } from '../shared/contracts.js';
+import { Resource } from '../shared/contracts.js';
 import { OperationView, RequestView } from '../shared/operations.js';
 
 test('公開HTTPSの送信先を受け入れ、プライベートアドレスへの送信を拒否する', () => {
@@ -135,24 +135,4 @@ test('選択した実行先のワークロード権限でIAMロールを引き�
   assert.equal((await f.http(saved.id, 'AWS_ACCESS_KEY_ID'))?.ok, true);
   assert.equal(f.requests.at(-1)!.headers.authorization, 'Bearer role-key');
   assert.ok(obtained.every(item => item === role.arn + ':' + role.externalId));
-});
-
-test('使っている接続方式の名前や説明や決まりを変えると、接続はそのまま新しい内容で使える', async t => {
-  const f = await flowFixture(() => jsonResponse({ ok: true })); t.after(f.close);
-  const definition = await f.method('cloudrift:api_key');
-  const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST',
-    body: { kind: 'method', name: 'Own CloudRift', definition } }, Resource);
-  const connection = await f.saveConnection({ methodId: method.id, fields: { token: 'own-method-token' } });
-  if (definition.kind !== 'token') throw new Error('Expected a token method.');
-  const relabeled = await f.client.api.json('/api/resources/' + method.id, { method: 'PATCH', body: { version: method.version,
-    name: 'Renamed CloudRift', definition: { ...definition, config: { ...definition.config, hint: 'Explained again.' } } } }, Resource);
-  assert.equal(connectionOf(await f.client.api.json('/api/resources/' + connection.id, {}, Resource))?.methodName, 'Renamed CloudRift');
-
-  const used = await f.inputs([{ name: 'CLOUDRIFT_API_KEY', source: { id: connection.id, output: 'CLOUDRIFT_API_KEY' } }]);
-  assert.equal(used.environment.CLOUDRIFT_API_KEY, 'own-method-token');
-
-  await f.client.api.json('/api/resources/' + method.id, { method: 'PATCH', body: { version: relabeled.version,
-    definition: { ...definition, config: { ...definition.config, outputs: { ...definition.config.outputs, CLOUDRIFT_TOKEN: '/token' } } } } }, Resource);
-  const changed = await f.inputs([{ name: 'TOKEN', source: { id: connection.id, output: 'CLOUDRIFT_TOKEN' } }]);
-  assert.equal(changed.environment.TOKEN, 'own-method-token');
 });

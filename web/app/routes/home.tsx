@@ -31,14 +31,6 @@ export default function Home() {
       }
     >
       <ResourceTable items={data.items} kinds />
-      <div className="flex min-w-0 flex-wrap items-center gap-4">
-        <Button variant="ghost" asChild>
-          <Link to={prefix + '/definitions'}>{t('definitions')}</Link>
-        </Button>
-        <Button variant="ghost" asChild>
-          <Link to={prefix + '/methods'}>{t('methods')}</Link>
-        </Button>
-      </div>
     </Page>
   );
 }

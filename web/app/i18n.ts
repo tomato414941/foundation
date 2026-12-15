@@ -74,7 +74,6 @@ const words: Record<string, [string, string]> = {
   retry: ['やり直す', 'Try again'],
   home: ['ホーム', 'Home'],
   items: ['アイテム', 'Items'],
-  definitions: ['サービス定義', 'Service definitions'],
   principals: ['プリンシパル', 'Principals'],
   requests: ['依頼', 'Requests'],
   shared: ['共有された項目', 'Shared with me'],
@@ -264,7 +263,6 @@ const words: Record<string, [string, string]> = {
   service: ['サービス', 'Service'],
   serviceTarget: ['接続先', 'Connection target'],
   method: ['接続方法', 'Connection method'],
-  methods: ['接続方法', 'Connection methods'],
   noService: ['一覧にないサービス', 'A service not listed'],
   anyValues: ['指定しない', 'None'],
   httpBearer: ['Bearerトークン', 'Bearer token'],
@@ -272,6 +270,7 @@ const words: Record<string, [string, string]> = {
   httpHeaderKey: ['APIキー（ヘッダー）', 'API key in header'],
   httpQueryKey: ['APIキー（クエリ）', 'API key in query'],
   httpUrlOnly: ['認証なしのURL', 'URL without authentication'],
+  httpOauth: ['OAuth 2.0', 'OAuth 2.0'],
   connectInBrowser: ['ブラウザで接続', 'Connect in browser'],
   connectWithApp: ['アプリ認証で接続', 'Connect with app credentials'],
   enterApiKey: ['APIキーを入力', 'Enter API key'],
@@ -355,8 +354,6 @@ const words: Record<string, [string, string]> = {
   newApplication: ['新しいアプリの認証情報を入力', 'Enter credentials for a new application'],
   unchangedSecret: ['変更する場合のみ入力', 'Enter only to replace'],
   callbackUrl: ['コールバックURL', 'Callback URL'],
-  definition: ['定義（JSON）', 'Definition (JSON)'],
-  jsonHelp: ['JSON形式で入力してください。', 'Enter valid JSON.'],
   roleArn: ['IAMロールのARN', 'IAM role ARN'],
   region: ['リージョン', 'Region'],
   result: ['結果', 'Result'],
@@ -650,8 +647,6 @@ const words: Record<string, [string, string]> = {
 Object.assign(words, {
   'singular.connection': ['接続', 'connection'],
   'singular.item': ['アイテム', 'item'],
-  'singular.service': ['サービス定義', 'service definition'],
-  'singular.method': ['接続方法', 'connection method'],
   'singular.app': ['接続用アプリ', 'Connection app'],
 });
 const errors: Array<[string[], string, string]> = [

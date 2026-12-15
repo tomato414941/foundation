@@ -26,6 +26,8 @@ export const serviceLabels: Record<string, string> = {
   'http.token.key.label': 'APIキー',
   'http.token.headerName.label': 'ヘッダー名',
   'http.token.parameterName.label': 'クエリパラメーター名',
+  'http.oauth.authorizeUrl.label': '認可URL',
+  'http.oauth.tokenUrl.label': 'トークンURL',
   'anthropic.token.token.label': 'APIキー',
   'anthropic.token.adminKey.label': 'Admin APIキー',
   'anthropic.token.adminKey.note': '使用量・費用の取得に加え、組織のリソースも管理できるキーです。',

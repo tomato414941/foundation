@@ -110,7 +110,7 @@ export class ConnectionOperations {
       const { row, content: previous } = await this.allowed(actor, resourceId, connection);
       const prevMeta = ItemData.parse(previous.metadata);
       const before = prevMeta.kind === 'connection' && prevMeta.connection.kind === 'managed' ? prevMeta.connection : null;
-      const method = before && await resources.connectionMethod?.(before.methodId, connection);
+      const method = before && resources.connectionMethod?.(before.methodId);
       if (!method || !usesClientCredentials(method))
         fail(409, 'wrong_grant', 'Use the token update operation for this connection method.');
       const nextMeta = ItemData.safeParse(content.metadata).data;

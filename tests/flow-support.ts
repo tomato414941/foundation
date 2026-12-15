@@ -64,7 +64,7 @@ export async function flowFixture(respond: (request: OutboundRequest) => Outboun
     const catalog = await client.api.json('/api/connection-methods', {}, listOf(CatalogMethod));
     const selected = catalog.items.find(item => item.id === id)!;
     assert.ok(selected, id);
-    const { id: _id, builtin: _builtin, availability: _availability, registration: _registration, defaultName: _defaultName, ...definition } = selected;
+    const { id: _id, availability: _availability, registration: _registration, defaultName: _defaultName, ...definition } = selected;
     return definition;
   };
   const saveApp = async (methodId: string, name = 'Application', fields = {}) => {

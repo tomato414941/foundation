@@ -4,7 +4,7 @@ import type { Resources, ResourceRow } from './resources.js';
 import { SealedItem, carriedBytes, contentLimit, sealedBytes } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
-import { Id, ItemData } from '../shared/contracts.js';
+import { ItemData } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
 import { accountValue, keepsFields } from '../shared/connections.js';
 import type { ConnectionLabelValues } from '../shared/connections.js';
@@ -63,9 +63,9 @@ export class Custody {
   }
   // Values entered for a method are the method's fields: secret ones stay hidden, visible ones stay shown and valid,
   // and every active required field without a default is present.
-  private async entered(metadata: ItemMetadata, connection: Queryable) {
+  private entered(metadata: ItemMetadata) {
     if (metadata.kind !== 'connection' || metadata.connection.kind !== 'entered') return;
-    const method = await this.resources.connectionMethod?.(metadata.connection.methodId, connection);
+    const method = this.resources.connectionMethod?.(metadata.connection.methodId);
     if (!method || !keepsFields(method)) fail(400, 'wrong_method', 'Name a method that takes the values entered for it.');
     const fields = method.config.fields, hasAccount = method.kind === 'token' && Boolean(method.config.account);
     const shown: Record<string, string> = {};
@@ -96,23 +96,16 @@ export class Custody {
         fail(400, 'missing_field', 'Complete the required service fields.');
     }
   }
-  // An item uses the method its values were entered for; a connection its method, and the application it was made with;
-  // an application its method.
+  // A managed connection references the application it was made with.
   private async references(actor: Actor, id: string, metadata: ItemMetadata, connection: Queryable) {
-    const methodId = metadata.kind === 'connection' ? metadata.connection.methodId
-      : metadata.kind === 'application' ? metadata.application.methodId : undefined;
     const appId = metadata.kind === 'connection' && metadata.connection.kind === 'managed' ? metadata.connection.appId : null;
-    const values = [
-      ...(Id.safeParse(methodId).success ? [{ id: methodId!, permission: 'use' as const }] : []),
-      ...(appId ? [{ id: appId, permission: 'reveal' as const }] : []),
-    ];
-    for (const value of values) {
-      const row = await this.resources.get(value.id, connection);
-      if (value.permission === 'use' ? row.kind !== 'method' : row.kind !== 'item' || row.data.kind !== 'application')
-        fail(400, 'wrong_kind', 'Choose a matching connection method and application.');
-      await this.resources.authorization.requireResource(actor, row, value.permission, connection);
+    if (appId) {
+      const row = await this.resources.get(appId, connection);
+      if (row.kind !== 'item' || row.data.kind !== 'application')
+        fail(400, 'wrong_kind', 'Choose a matching connection application.');
+      await this.resources.authorization.requireResource(actor, row, 'reveal', connection);
     }
-    await this.resources.references(id, values.map(value => value.id), connection);
+    await this.resources.references(id, appId ? [appId] : [], connection);
   }
   private async replacePending(previous: SealedItemValue, next: SealedItemValue, id: string, connection: Queryable) {
     const pending = await this.resources.db.one<{ id: string; state: string }>(
@@ -234,7 +227,7 @@ export class Custody {
         if (content.revision !== 1) fail(400, 'invalid_revision', 'Begin a sealed item at revision one.');
         recipients = await this.ownerRecipients(input.ownerId, connection);
       }
-      await this.entered(metadata, connection);
+      this.entered(metadata);
       await this.requireSealedFor(content, given ?? recipients);
       if (to && current)
         await this.relations.agree(actor, { kind: 'transfer', itemId: id, to }, this.relations.handing(current, to), connection);

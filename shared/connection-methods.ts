@@ -41,7 +41,7 @@ export function connectionMethod(method: MethodDescription): ConnectionMethodBeh
 
 // A method as its catalog entry shows it, without what the catalog adds about it.
 export function catalogDefinition(entry: CatalogConnectionMethod): MethodDescription {
-  const { id: _id, builtin: _builtin, availability: _availability, registration: _registration, defaultName: _defaultName,
+  const { id: _id, availability: _availability, registration: _registration, defaultName: _defaultName,
     ...definition } = entry;
   return definition;
 }

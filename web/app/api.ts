@@ -73,14 +73,6 @@ export function safeReturn(value: string | null | undefined, fallback = '/') {
 export function formText(form: FormData, name: string) {
   return String(form.get(name) ?? '').trim();
 }
-export function jsonField<T>(form: FormData, name: string, fallback: T): T {
-  const value = formText(form, name);
-  try {
-    return value ? (JSON.parse(value) as T) : fallback;
-  } catch {
-    throw new ApiFailure('invalid_json');
-  }
-}
 export function errorCode(error: unknown) {
   return error instanceof ApiFailure || error instanceof ClientFailure
     ? error.code

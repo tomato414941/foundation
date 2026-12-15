@@ -287,7 +287,6 @@ export class CustodyClient {
   async reprotect(id: string) {
     const previous = await this.read(id);
     const resource = await this.api.json('/api/resources/' + Id.parse(id), {}, Resource);
-    if (resource.kind !== 'item') throw new ClientFailure('wrong_kind', 'Only items are sealed again.');
     return this.write({ id, ownerId: resource.ownerId }, resource.name,
       recipients => this.reseal(previous.content, recipients), { previous });
   }

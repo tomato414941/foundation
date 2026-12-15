@@ -1,29 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { flowFixture, jsonResponse } from './flow-support.js';
-import { MethodDefinition, Resource, ServiceInputDefinition, holdsConnection, ItemData } from '../shared/contracts.js';
+import { CatalogEntry, CatalogMethod, Resource, holdsConnection, ItemData, listOf } from '../shared/contracts.js';
 import { canonical } from '../shared/digest.js';
 import { encode } from '../shared/encryption.js';
-
-const keyMethod = (name: string, field = 'token', output = 'API_KEY') =>
-  MethodDefinition.parse({ name, kind: 'token',
-    config: { fields: [{ name: field, label: field, secret: true }], outputs: { [output]: '/' + field } } });
-
-test('作成権限を持つプリンシパルだけが所有者のサービス定義を作成する', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  const body = { kind: 'service', name: 'Authorized service', definition: {
-    name: 'Authorized service', methods: { bearer: 'http:bearer' },
-  } };
-  const path = '/api/principals/' + f.owner.actor.id + '/resources';
-  await assert.rejects(f.api(f.stranger.token).json(path, { method: 'POST', body }), { code: 'forbidden' });
-  await f.relations.draw(f.owner.actor, {
-    subjectId: f.stranger.actor.id, relation: 'creator', objectId: f.owner.actor.id,
-  });
-  const saved = await f.api(f.stranger.token).json(path, { method: 'POST', body }, Resource);
-  assert.equal(saved.ownerId, f.owner.actor.id);
-  assert.equal(saved.kind, 'service');
-  assert.equal((await f.context.catalog.list(f.owner.actor)).find(item => item.id === saved.id)?.name, body.name);
-});
 
 test('OVHcloudのアプリ認証を保存し選んだAPI接続先へのHTTP実行でトークンを再取得する', async t => {
   for (const [apiRegion, tokenUrl, apiBaseUrl] of [
@@ -93,8 +73,7 @@ test('Shopifyのアプリ認証を保存し、利用時にトークンを取得�
     } } });
     return jsonResponse({ ok: true });
   }); t.after(f.close);
-  const shopify = (await f.context.catalog.list(f.owner.actor)).find(item => item.id === 'shopify')!;
-  assert.equal(shopify.builtin, true);
+  const shopify = f.context.catalog.list().find(item => item.id === 'shopify')!;
   assert.deepEqual(Object.values(shopify.methods).map(method => method.id),
     ['shopify:oauth', 'shopify:client_credentials', 'shopify:token']);
   const method = shopify.methods.client_credentials!;
@@ -108,77 +87,94 @@ test('Shopifyのアプリ認証を保存し、利用時にトークンを取得�
   assert.equal(grants, 1);
 });
 
-test('一つのサービスから同方式の複数の接続方法を選び、それぞれの値を利用する', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  const service = await f.context.catalog.createService(f.owner.actor, f.owner.actor.id, 'Example',
-    ServiceInputDefinition.parse({ name: 'Example', methods: {
-      personal: keyMethod('Personal key', 'personal', 'PERSONAL_KEY'),
-      project: keyMethod('Project key', 'project', 'PROJECT_KEY'),
-    } }));
-  const catalog = (await f.context.catalog.list(f.owner.actor)).find(item => item.id === service.id)!;
-  const ids = [];
-  for (const [key, output] of [['personal', 'PERSONAL_KEY'], ['project', 'PROJECT_KEY']] as const) {
-    const saved = await f.saveConnection({ methodId: catalog.methods[key]!.id, fields: { [key]: key + '-value' } });
-    ids.push(saved.id);
-    assert.equal((await f.http(saved.id, output))?.ok, true);
-    assert.equal(f.requests.at(-1)!.headers.authorization, 'Bearer ' + key + '-value');
-  }
-  assert.notEqual(ids[0], ids[1]);
-});
-
-test('複数のサービスに同じ接続を分類し、分類変更後も接続IDと値を維持する', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources',
-    { method: 'POST', body: { kind: 'method', name: 'Shared method', definition: keyMethod('Shared method') } }, Resource);
-  const groups = await Promise.all(['First', 'Second'].map(name => f.context.catalog.createService(f.owner.actor,
-    f.owner.actor.id, name, ServiceInputDefinition.parse({ name, methods: { key: method.id } }))));
-  const saved = await f.saveConnection({ methodId: method.id, fields: { token: 'kept-value' } });
-  assert.ok(holdsConnection(saved));
-  if (!holdsConnection(saved)) return;
-  assert.equal(saved.data.connection.services.length, 2);
-  await f.context.resources.rename(f.owner.actor, groups[0]!, 'Renamed group');
-  await f.context.resources.delete(f.owner.actor, groups[1]!);
-  const view = await f.client.api.json('/api/resources/' + saved.id, {}, Resource);
-  assert.ok(holdsConnection(view));
-  if (!holdsConnection(view)) return;
-  assert.deepEqual(view.data.connection.services, [{ id: groups[0]!.id, name: 'Renamed group' }]);
-  assert.equal((await f.http(saved.id, 'API_KEY'))?.ok, true);
-  assert.equal(f.requests.at(-1)!.headers.authorization, 'Bearer kept-value');
-  await assert.rejects(f.context.resources.delete(f.owner.actor, await f.context.resources.get(method.id)));
-});
-
-test('初期スコープを選び直し、必須スコープと選択内容を保存と自動更新で維持する', async t => {
-  for (const [selection, expected] of [
-    [undefined, ['identity', 'read']], [[], ['identity']], [['write', 'identity'], ['identity', 'write']],
-  ] as const) await t.test(selection?.join(',') ?? 'default selection', async t => {
-    const f = await flowFixture(request => request.url.endsWith('/token')
-      ? jsonResponse({ access_token: 'selected-scopes-token', token_type: 'Bearer', expires_in: 10,
-        scope: new URLSearchParams(String(request.body)).get('scope') }) : jsonResponse({ ok: true }));
-    t.after(f.close);
-    const method = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources',
-      { method: 'POST', body: { kind: 'method', name: 'Scoped application', definition: {
-        name: 'Scoped application', kind: 'oauth', config: { grantType: 'client_credentials',
-          tokenUrl: 'https://provider.example/token', scopes: { default: ['read'], required: ['identity'] } },
-      } } }, Resource);
-    const app = await f.saveApp(method.id);
-    const saved = await f.saveConnection({ methodId: method.id, appId: app.id,
-      ...(selection === undefined ? {} : { scopes: [...selection] }) });
-    const registered = await f.client.read(saved.id);
-    const connData = ItemData.parse(registered.content.metadata);
-    assert.equal(connData.kind, 'connection');
-    if (connData.kind !== 'connection' || connData.connection.kind !== 'managed') return;
-    assert.deepEqual(connData.connection.scopes, expected);
-    assert.equal((await f.http(saved.id, 'ACCESS_TOKEN'))?.ok, true);
-    const tokenRequests = f.requests.filter(request => request.url.endsWith('/token'));
-    assert.equal(tokenRequests.length, 1);
-    assert.deepEqual(tokenRequests.map(request => new URLSearchParams(String(request.body)).get('scope')), [expected.join(' ')]);
-    const renewed = await f.client.read(saved.id);
-    assert.ok(renewed.content.revision > 1);
-  });
-});
-
 test('接続先で使うOAuthアプリを接続方法に結び付けて確認する', async t => {
   const f = await flowFixture(); t.after(f.close);
   const application = await f.saveApp('google:oauth');
   await assert.rejects(f.authorize({ methodId: 'render:oauth', appId: application.id }), /application for this connection method/);
+});
+
+test('汎用OAuthテンプレートはアプリの暗号化側だけにURLを保持し、危険なURLを拒み、PKCE付き認可と更新に使う', async t => {
+  let tokenCalls = 0;
+  const authorizeUrl = 'https://auth.example/oauth/authorize';
+  const tokenUrl = 'https://auth.example/oauth/token';
+  const f = await flowFixture(request => {
+    if (request.url === tokenUrl) {
+      tokenCalls++;
+      const form = new URLSearchParams(String(request.body));
+      assert.equal(form.get('client_id'), 'generic-client');
+      assert.equal(form.get('client_secret'), 'generic-secret');
+      if (form.get('grant_type') === 'authorization_code') {
+        assert.equal(form.get('code'), 'generic-code');
+        assert.ok(form.get('code_verifier'));
+        return jsonResponse({ access_token: 'generic-access-1', refresh_token: 'generic-refresh-1', token_type: 'Bearer', expires_in: 10 });
+      }
+      assert.equal(form.get('grant_type'), 'refresh_token');
+      assert.equal(form.get('refresh_token'), 'generic-refresh-1');
+      return jsonResponse({ access_token: 'generic-access-2', refresh_token: 'generic-refresh-2', token_type: 'Bearer', expires_in: 3600 });
+    }
+    if (request.url === 'https://api.example/v1/me') {
+      assert.equal(request.headers?.authorization, 'Bearer generic-access-2');
+      return jsonResponse({ ok: true });
+    }
+    throw new Error('Unexpected request URL: ' + request.url);
+  }); t.after(f.close);
+
+  const methods = await f.client.api.json('/api/connection-methods', {}, listOf(CatalogMethod));
+  const generic = methods.items.find(item => item.id === 'http:oauth');
+  assert.ok(generic);
+  assert.equal(generic.kind, 'oauth');
+  assert.equal(generic.availability, 'app-required');
+  const catalog = await f.client.api.json('/api/catalog', {}, listOf(CatalogEntry));
+  assert.equal(catalog.items.some(entry => Object.values(entry.methods).some(method => method.id === 'http:oauth')), false);
+
+  // Plaintext input.fields containing secret URLs must be rejected by the server.
+  await assert.rejects(f.client.api.json('/api/operations', { method: 'POST', body: {
+    name: 'app.save', input: { ownerId: f.owner.actor.id, name: 'Plaintext URLs', methodId: 'http:oauth',
+      clientId: 'generic-client', fields: { authorizeUrl, tokenUrl } },
+  } }), { code: 'encrypted_input_required' });
+
+  // Unsafe URLs are rejected immediately when saving the application.
+  for (const [bad, code] of [
+    ['http://auth.example/oauth/authorize', 'invalid_field'],
+    ['https://localhost/oauth/authorize', 'invalid_service_url'],
+    ['https://127.0.0.1/oauth/authorize', 'invalid_service_url'],
+    ['https://169.254.169.254/oauth/authorize', 'invalid_service_url'],
+    ['https://user:pass@auth.example/oauth/authorize', 'invalid_service_url'],
+    ['https://auth.example:8443/oauth/authorize', 'invalid_service_url'],
+  ] as const) {
+    await assert.rejects(f.operations.perform({
+      name: 'app.save', input: { ownerId: f.owner.actor.id, name: 'Bad URL', methodId: 'http:oauth', clientId: 'generic-client' },
+    }, { clientSecret: 'generic-secret', fields: { authorizeUrl: bad, tokenUrl } }), { code });
+  }
+
+  // Save the application with valid HTTPS URLs: plaintext metadata keeps no URLs.
+  const savedApp = await f.operations.perform({
+    name: 'app.save', input: { ownerId: f.owner.actor.id, name: 'Generic OAuth App', methodId: 'http:oauth', clientId: 'generic-client' },
+  }, { clientSecret: 'generic-secret', fields: { authorizeUrl, tokenUrl } });
+  assert.equal('kind' in savedApp && savedApp.kind, 'saved');
+  if (!('kind' in savedApp) || savedApp.kind !== 'saved') return;
+  assert.equal(savedApp.resource.data.kind, 'application');
+  if (savedApp.resource.data.kind !== 'application') return;
+  assert.deepEqual(savedApp.resource.data.application.fields, {});
+
+  // Connection-level fields cannot override the application's sealed authorizeUrl / tokenUrl.
+  const started = await f.operations.perform({
+    name: 'connection.connect', input: { ownerId: f.owner.actor.id, name: 'Generic connection', methodId: 'http:oauth', appId: savedApp.resource.id },
+  }, { fields: { authorizeUrl: 'https://evil.example/authorize', tokenUrl: 'https://evil.example/token' } });
+  assert.equal('kind' in started && started.kind, 'authorize');
+  if (!('kind' in started) || started.kind !== 'authorize') return;
+  const auth = new URL(started.url);
+  assert.equal(auth.origin + auth.pathname, authorizeUrl);
+  assert.equal(auth.searchParams.get('client_id'), 'generic-client');
+  assert.equal(auth.searchParams.get('code_challenge_method'), 'S256');
+  assert.ok(auth.searchParams.get('code_challenge'));
+  const callback = await f.app.inject({ method: 'GET',
+    url: '/oauth/callback?code=generic-code&state=' + encodeURIComponent(auth.searchParams.get('state')!) });
+  assert.equal(callback.statusCode, 302, callback.body);
+  const finished = await f.saved(started.flow.id);
+  assert.equal(tokenCalls, 1);
+
+  // Token refresh uses the sealed tokenUrl as well.
+  assert.equal((await f.http(finished.id, 'ACCESS_TOKEN', 'https://api.example/v1/me'))?.ok, true);
+  assert.equal(tokenCalls, 2);
 });

@@ -157,8 +157,8 @@ export class Relations {
     };
     return transaction ? remove(transaction) : this.db.transaction(remove);
   }
-  // Acceptance rechecks the exact version and both sides' current permissions while the item is locked.
-  async transferResource(actor: Actor, id: string, to: string, version: number) {
+  // Items carry sealed content that must be re-sealed for the new owner's recipients before transferring.
+  async transferResource(actor: Actor, id: string, to: string, version: number): Promise<never> {
     return this.db.transaction(async connection => {
       await connection.query('SELECT pg_advisory_xact_lock(736023743)');
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [id]);
@@ -166,18 +166,11 @@ export class Relations {
       await this.authorization.requireResource(actor, row, 'transfer', connection);
       if (row.version !== version) fail(409, 'changed', 'This item changed. Reload it before transferring it.');
       await this.principals.get(to, connection);
-      if (row.kind === 'item')
-        fail(409, 'rekey_required', 'Seal this item on your device for whoever uses what the new owner holds, then submit to, version, and content to this endpoint.', {
-          content: { method: 'GET', path: '/api/resources/' + id + '/custody' },
-          recipients: { method: 'GET', path: '/api/resources/' + id + '/transfer-recipients?to=' + to },
-          submit: { method: 'POST', path: '/api/resources/' + id + '/transfer', fields: ['to', 'version', 'content'] },
-        });
-      await this.agree(actor, { kind: 'transfer', itemId: id, to }, this.handing(row, to), connection);
-      const changed = await this.resources.changeOwner(row, to, connection);
-      await connection.query('DELETE FROM relations WHERE resource_id=$1', [row.id]);
-      await this.audit.record(to, actor.id, 'resource.receive', row.id, { from: row.owner_id, ...agreed(actor) }, connection);
-      await this.audit.record(row.owner_id, actor.id, 'resource.transfer', row.id, { to, ...agreed(actor) }, connection);
-      return changed;
+      fail(409, 'rekey_required', 'Seal this item on your device for whoever uses what the new owner holds, then submit to, version, and content to this endpoint.', {
+        content: { method: 'GET', path: '/api/resources/' + id + '/custody' },
+        recipients: { method: 'GET', path: '/api/resources/' + id + '/transfer-recipients?to=' + to },
+        submit: { method: 'POST', path: '/api/resources/' + id + '/transfer', fields: ['to', 'version', 'content'] },
+      });
     });
   }
   // Passes a principal or a thing to a new owner. What a principal's keys protect, here and below it, is sealed again

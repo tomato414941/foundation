@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { flowFixture, jsonResponse } from './flow-support.js';
+import { sealItemValue } from './support.js';
 import { Resource, listOf, holdsConnection } from '../shared/contracts.js';
 import type { JsonValue } from '../shared/contracts.js';
 import { OperationKind, OperationView, RequestView } from '../shared/operations.js';
@@ -266,9 +267,10 @@ test('サービスでの許可を待つ接続をやめると、操作は取り�
 
 test('相手の同意が要る譲渡は相手への依頼になり、相手が承認すると一度だけ行われる', async t => {
   const f = await flowFixture(); t.after(f.close);
-  const item = await f.resources.insert(f.owner.actor.id, 'service', 'Handoff', { name: 'Handoff', methods: {} });
+  const item = await f.keepValue('Handoff', 'handoff-value');
+  const content = await sealItemValue('handoff-value', await f.context.custody.ownerRecipients(f.stranger.actor.id), 2);
   const asked = RequestView.parse(await f.client.api.json('/api/operations', { method: 'POST', body: { name: 'resource.transfer',
-    input: { id: item.id, to: f.stranger.actor.id, version: item.version } } }));
+    input: { id: item.id, to: f.stranger.actor.id, version: item.version, content } } }));
   assert.equal(asked.to?.id, f.stranger.actor.id); assert.equal(asked.proposal?.kind, 'transfer');
   assert.equal((await f.resources.get(item.id)).owner_id, f.owner.actor.id);
   const recipient = f.api(f.stranger.token);
@@ -294,9 +296,10 @@ test('同じIDで送った操作は一度だけ行い、違う入力でのIDの�
 
 test('HTTPで送られた変更も操作として行い、相手の同意が要るときは依頼を返す', async t => {
   const f = await flowFixture(() => jsonResponse({ ok: true })); t.after(f.close);
-  const item = await f.resources.insert(f.owner.actor.id, 'service', 'Endpoint handoff', { name: 'Endpoint handoff', methods: {} });
+  const item = await f.keepValue('Endpoint handoff', 'handoff-value');
+  const content = await sealItemValue('handoff-value', await f.context.custody.ownerRecipients(f.stranger.actor.id), 2);
   const response = await f.app.inject({ method: 'POST', url: '/api/resources/' + item.id + '/transfer',
-    headers: { authorization: 'Bearer ' + f.owner.token }, payload: { to: f.stranger.actor.id, version: item.version } });
+    headers: { authorization: 'Bearer ' + f.owner.token }, payload: { to: f.stranger.actor.id, version: item.version, content } });
   assert.equal(response.statusCode, 202, response.body);
   const asked = RequestView.parse(response.json());
   assert.equal(asked.state, 'pending'); assert.equal(asked.from.id, f.owner.actor.id);

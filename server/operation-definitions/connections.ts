@@ -5,7 +5,6 @@ import { AppSave, AuthorizeConnection, ConnectService, ItemSave } from '../../sh
 import { canonical } from '../../shared/digest.js';
 import { connectionMethod, selectScopes } from '../../shared/connection-methods.js';
 import { publicConnectionFields, ConnectionFieldError } from '../../shared/connection-fields.js';
-import type { Catalog } from '../catalog.js';
 import type { Custody } from '../custody.js';
 import { fail } from '../errors.js';
 import { DefinitionRegistry } from '../definitions.js';
@@ -26,25 +25,25 @@ export function defineConnections(definitions: DefinitionRegistry,
       if (params.id !== input.id) fail(400, 'wrong_resource', 'Save the sealed content at its own item.');
       return input;
     } });
-  const reviewFields = async (who: Parameters<Catalog['method']>[0], input: Record<string, C.JsonValue>) => {
-    const method = await catalog.method(who, z.string().parse(input.methodId));
+  const reviewFields = (input: Record<string, C.JsonValue>) => {
+    const method = catalog.method(z.string().parse(input.methodId));
     if (input.fields === undefined) return input;
     try { return { ...input, fields: publicConnectionFields(connectionMethod(method).fields, z.record(z.string(), z.string()).parse(input.fields)) }; }
     catch (error) { if (error instanceof ConnectionFieldError) fail(400, error.code, error.message); throw error; }
   };
   // Saved secrets carry over when a connection changes its method, so keep it with the service it belongs to.
-  const sameService = async (who: Parameters<Catalog['method']>[0], input: { connectionId?: string; methodId: string }) => {
+  const sameService = async (input: { connectionId?: string; methodId: string }) => {
     if (!input.connectionId) return;
     const previous = String(serviceMethod(await resources.get(input.connectionId)));
     if (previous === input.methodId) return;
-    const services = await catalog.servicesForMethod(who, previous);
-    const next = new Set((await catalog.servicesForMethod(who, input.methodId)).map(service => service.id));
+    const services = catalog.servicesForMethod(previous);
+    const next = new Set(catalog.servicesForMethod(input.methodId).map(service => service.id));
     if (services.length && !services.some(service => next.has(service.id)))
       fail(409, 'service_changed', 'Create a new connection for another service.');
   };
-  const requireFields = async (who: Parameters<Catalog['method']>[0], input: { methodId: string; fields?: Record<string, string> },
+  const requireFields = (input: { methodId: string; fields?: Record<string, string> },
     saved: Record<string, string> | undefined) => {
-    await reviewFields(who, { methodId: input.methodId, fields: saved ?? {} });
+    reviewFields({ methodId: input.methodId, fields: saved ?? {} });
     const fields = saved ?? {};
     if (Object.entries(input.fields ?? {}).some(([key, value]) => value && fields[key] !== value))
       fail(409, 'operation_changed', 'Use the service settings approved by this operation.');
@@ -60,7 +59,7 @@ export function defineConnections(definitions: DefinitionRegistry,
       const application = saved?.kind === 'application' ? saved.application : undefined;
       if (!application || application.methodId !== input.methodId || application.clientId !== input.clientId)
         fail(409, 'operation_changed', 'Save the application prepared by this operation.');
-      await requireFields(who, input, application.fields);
+      requireFields(input, application.fields);
     }
     // An item is saved with the values the operation names, each hidden or shown as it says. It holds either plain
     // values or entered connection values for the same method it already had.
@@ -84,7 +83,7 @@ export function defineConnections(definitions: DefinitionRegistry,
   definitions.define('app.save', AppSave, ['アプリを保存する', 'Save an application'], keyholder,
     { keyholder: true, configure: ['name', 'clientId', 'fields'],
       secret: pointer => pointer === '/clientSecret' || /^\/fields\/[^/]+$/.test(pointer),
-      review: reviewFields, resolve: reviewFields,
+      review: async (_who, input) => reviewFields(input), resolve: async (_who, input) => reviewFields(input),
       complete: (who, input, proof) => savePrivate(who, input, proof) });
   // A connection's users open it on their own machines beyond whoever uses what its owner holds. Approving them draws
   // their lines at once; the device that approves seals the connection for them right after.
@@ -100,19 +99,19 @@ export function defineConnections(definitions: DefinitionRegistry,
   definitions.define('connection.connect', ConnectService, ['サービスに接続する', 'Connect a service'], keyholder,
     { keyholder: true, continuation: 'connection', configure: ['name', 'appId', 'clientId', 'users', 'fields', 'scopes'],
       secret: pointer => pointer === '/clientSecret' || /^\/fields\/[^/]+$/.test(pointer),
-      review: async (who, input) => {
-        await catalog.method(who, z.string().parse(input.methodId));
-        await sameService(who, z.object({ connectionId: C.Id.optional(), methodId: z.string() }).parse(input));
-        return reviewFields(who, input);
+      review: async (_who, input) => {
+        catalog.method(z.string().parse(input.methodId));
+        await sameService(z.object({ connectionId: C.Id.optional(), methodId: z.string() }).parse(input));
+        return reviewFields(input);
       },
-      resolve: async (who, input) => {
-        await catalog.method(who, input.methodId);
-        await sameService(who, input);
-        return reviewFields(who, input);
+      resolve: async (_who, input) => {
+        catalog.method(input.methodId);
+        await sameService(input);
+        return reviewFields(input);
       },
       complete: async (who, input, proof) => {
-        await sameService(who, input);
-        const method = await catalog.method(who, input.methodId), write = P.ProtectedWrite.parse(proof);
+        await sameService(input);
+        const method = catalog.method(input.methodId), write = P.ProtectedWrite.parse(proof);
         const saved = C.ItemData.safeParse(write.content.metadata).data;
         if (!saved || saved.kind !== 'connection' || write.ownerId !== input.ownerId ||
           write.name !== (input.name ?? method.name) || input.connectionId && write.id !== input.connectionId)
@@ -122,14 +121,14 @@ export function defineConnections(definitions: DefinitionRegistry,
         if (keepsFields(method)) {
           if (saved.connection.kind !== 'entered' || saved.connection.methodId !== input.methodId)
             fail(409, 'operation_changed', 'Save the connection approved by this operation.');
-          await requireFields(who, input, Object.fromEntries(saved.values.flatMap(value => !value.hidden &&
+          requireFields(input, Object.fromEntries(saved.values.flatMap(value => !value.hidden &&
             method.config.fields.some(field => field.name === value.name && field.secret === false) ? [[value.name, value.text]] : [])));
         } else {
           if (saved.connection.kind !== 'managed' || saved.connection.methodId !== input.methodId ||
             saved.connection.methodKind !== method.kind ||
             saved.connection.appId !== (input.appId ?? null) || saved.connection.state !== 'ready')
             fail(409, 'operation_changed', 'Save the connection approved by this operation.');
-          await requireFields(who, input, saved.connection.fields);
+          requireFields(input, saved.connection.fields);
           if (input.scopes && (method.kind === 'oauth' || method.kind === 'ovh') &&
             canonical([...selectScopes(method.config.scopes, input.scopes)].sort()) !== canonical([...saved.connection.scopes].sort()))
             fail(409, 'operation_changed', 'Save the service permissions approved by this operation.');

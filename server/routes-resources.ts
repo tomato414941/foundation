@@ -8,17 +8,17 @@ import * as C from '../shared/contracts.js';
 
 export async function routesResources(app: ApiApp, context: Context) {
   const { resources, authorization, catalog } = context;
-  app.get('/api/catalog', { schema: { response: { 200: C.listOf(C.CatalogEntry) } } }, async (request) => ({
-    items: await catalog.list(actor(request)),
-    next: null,
-  }));
+  app.get('/api/catalog', { schema: { response: { 200: C.listOf(C.CatalogEntry) } } }, async (request) => {
+    actor(request);
+    return { items: catalog.list(), next: null };
+  });
   app.get(
     '/api/connection-methods',
     { schema: { response: { 200: C.listOf(C.CatalogMethod) } } },
-    async (request) => ({
-      items: await catalog.listMethods(actor(request)),
-      next: null,
-    }),
+    async (request) => {
+      actor(request);
+      return { items: catalog.listMethods(), next: null };
+    },
   );
   app.get(
     '/api/connections/:id/method',
@@ -31,7 +31,7 @@ export async function routesResources(app: ApiApp, context: Context) {
       const id = serviceMethod(row);
       if (!id) fail(400, 'wrong_kind', 'Choose a connection.');
       // Whoever may read a connection reads the method it names, as its readers do before they use it.
-      const method = await catalog.connectionMethod(id);
+      const method = catalog.connectionMethod(id);
       if (!method) fail(404, 'not_found', 'The connection method was not found.');
       return catalog.methodView(id, method);
     },
@@ -97,7 +97,6 @@ export async function routesResources(app: ApiApp, context: Context) {
     async (request) => {
       // Whoever may open an item may know whom it is sealed for, to seal its next value or renew it.
       const row = await resources.get(request.params.id);
-      if (row.kind !== 'item') fail(400, 'wrong_kind', 'Only items have recipients.');
       await authorization.requireResource(actor(request), row, 'reveal');
       return { items: await context.custody.recipients(row), next: null };
     },

@@ -219,28 +219,6 @@ test('間違ったアプリ認証は利用時に失敗し、修正して保存�
   assert.equal((await f.http(saved.id, 'OVH_ACCESS_TOKEN', 'https://ca.api.ovh.com/1.0/vps'))?.ok, true);
 });
 
-test('保存済みのキーを標準のOVH方式へ保存し直し、同じ接続と共有先を維持する', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  const native = await f.method('ovh:api_key');
-  if (native.kind !== 'ovh') throw new Error('Expected OVH API keys.');
-  const custom = await f.client.api.json('/api/principals/' + f.owner.actor.id + '/resources', { method: 'POST', body: {
-    kind: 'method', name: 'Saved keys', definition: { name: 'Saved keys', kind: 'token', config: { fields: native.config.fields, outputs: native.config.outputs } },
-  } }, Resource);
-  const original = await f.saveConnection({ methodId: custom.id, name: 'OVHcloud', fields: {
-    apiRegion: 'ca', applicationKey: 'saved-key', applicationSecret: 'saved-secret', consumerKey: 'saved-consumer',
-  } });
-  const saved = await f.saveConnection({ methodId: 'ovh:api_key', connectionId: original.id, name: 'OVHcloud', fields: {
-    apiRegion: 'ca', applicationKey: '', applicationSecret: '', consumerKey: '',
-  } });
-  assert.equal(saved.id, original.id);
-  const material = await f.client.connection(saved.id);
-  assert.equal(material.method.kind, 'ovh'); assert.equal(material.fields!.applicationSecret, 'saved-secret');
-  const current = await f.client.read(saved.id);
-  assert.deepEqual(current.content.values[0]!.sealed.recipients.map(recipient => recipient.header.kid).sort(),
-    (await Promise.all([f.owner, f.delegate].map(person => thumbprint(person.keys.publicKey)))).sort());
-  await f.context.resources.delete(f.owner.actor, await f.context.resources.get(custom.id));
-});
-
 test('既存の接続を同じサービスの別の方式で保存し直し、別のサービスの方式では保存しない', async t => {
   const f = await flowFixture(); t.after(f.close);
   const saved = await f.saveConnection({ methodId: 'ovh:pat', name: 'OVHcloud', fields: { apiRegion: 'ca', token: 'private-token' } });

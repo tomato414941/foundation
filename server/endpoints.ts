@@ -50,7 +50,6 @@ const summaries: Record<string, string> = {
 
   'GET /api/principals/:id/resources':
     'List the resources a principal holds; narrow with kind, with query, a part of the name, and with holding=connection for the items that hold connections',
-  'POST /api/principals/:id/resources': 'Create a resource for a principal',
   'GET /api/resources/shared': 'List the resources others hold and let you read',
   'GET /api/resources/:id': 'Show one resource, without its hidden values',
   'PATCH /api/resources/:id': 'Rename or change a resource',

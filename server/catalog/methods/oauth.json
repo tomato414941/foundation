@@ -1,0 +1,39 @@
+{
+  "id": "http:oauth",
+  "name": "OAuth 2.0",
+  "kind": "oauth",
+  "config": {
+    "application": "required",
+    "grantType": "authorization_code",
+    "authorizeUrl": "{+authorizeUrl}",
+    "tokenUrl": "{+tokenUrl}",
+    "clientAuth": "body",
+    "pkce": true,
+    "fields": [
+      {
+        "name": "authorizeUrl",
+        "label": "Authorization URL",
+        "secret": true,
+        "visibility": "application",
+        "inputType": "text",
+        "required": true,
+        "pattern": "^https://.+$",
+        "placeholder": "https://example.com/oauth/authorize"
+      },
+      {
+        "name": "tokenUrl",
+        "label": "Token URL",
+        "secret": true,
+        "visibility": "application",
+        "inputType": "text",
+        "required": true,
+        "pattern": "^https://.+$",
+        "placeholder": "https://example.com/oauth/token"
+      }
+    ],
+    "outputs": {
+      "ACCESS_TOKEN": "/accessToken"
+    },
+    "hint": "Register the Foundation callback URL on your OAuth 2.0 application and enter its authorization URL and token URL. Uses authorization code flow with PKCE."
+  }
+}

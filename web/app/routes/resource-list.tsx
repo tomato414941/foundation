@@ -64,16 +64,6 @@ export default function ResourceList() {
       <ResourceTable items={data.items} search={!!search.get('query')} ownerId={principal.id}
         ownerNames={Object.fromEntries(session.principals.map(item => [item.id, item.name]))} />
       <Paging next={data.next} search={search} />
-      {section === 'items' && (
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="ghost">
-            <Link to={'/p/' + principal.id + '/definitions'}>{t('definitions')}</Link>
-          </Button>
-          <Button asChild variant="ghost">
-            <Link to={'/p/' + principal.id + '/methods'}>{t('methods')}</Link>
-          </Button>
-        </div>
-      )}
     </Page>
   );
 }

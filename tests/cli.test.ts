@@ -453,7 +453,7 @@ test('持ち主が保存したAPIキーの接続を、委任先のCLIがコマ�
 
 test('CLIは自分と委任元が持つものをIDと名前と種類で一覧にし、名前と種類と持ち主で絞り、値は出さない', async t => {
   const c = await cliFixture(); t.after(c.close);
-  const { owner, save } = await connectionRequester(c, { delegate: true });
+  const { owner, api, save } = await connectionRequester(c, { delegate: true });
   const connection = await save('render:token', 'Render REST', { fields: { token: 'render-connection-secret' } });
   const own = JSON.parse((await c.run(['keep', 'Machine login', '--shown', 'account=machine@example.test',
     '--hidden', 'password=machine-secret-value'])).stdout);
@@ -474,13 +474,8 @@ test('CLIは自分と委任元が持つものをIDと名前と種類で一覧に
     return (JSON.parse(result.stdout) as Array<{ name: string }>).map(item => item.name);
   };
   assert.deepEqual(await names('render'), ['Render REST']);
-  assert.deepEqual(await names('--kind', 'item'), ['Machine login', 'Owner note', 'Render REST']);
-  assert.deepEqual(await names('--kind', 'method'), []);
   assert.deepEqual(await names('--owner', owner.actor.id), ['Owner note', 'Render REST']);
   assert.deepEqual(await names('nothing of this name'), []);
-  const unknown = await c.run(['list', '--kind', 'key']);
-  assert.equal(unknown.code, 1);
-  assert.match(unknown.stderr, /Choose a kind: item, service/);
   // What was entered for a service is kept and read as the values of any item, and stays what its method gives.
   const changed = await c.run(['keep', 'Render REST', '--owner', owner.actor.id, '--hidden', 'token=render-changed-secret']);
   assert.equal(changed.code, 0, changed.stderr);
@@ -538,11 +533,20 @@ test('CLIの一覧は、名前にサービス名がない接続をサービス�
   // A permission the service never reported is not shown as one the connection lacks.
   const [token] = await listed(deploy.id);
   assert.deepEqual([token!.method, 'scopes' in token!], ['render:token', false]);
-  // A service its owner defined is named by an ID that neither its name nor the method it uses holds.
-  const portal = await api.json<{ id: string }>('/api/principals/' + owner.actor.id + '/resources', { method: 'POST', body: {
-    kind: 'service', name: 'Billing portal', definition: { name: 'Billing portal', methods: { api: 'http:bearer' } } } });
-  await save('http:bearer', 'Invoices', { fields: { url: 'https://billing.example/api', token: 'billing-private-bearer' } });
-  assert.deepEqual(await names(portal.id), ['Invoices', 'Billing portal']);
+});
+
+test('CLIはサービスに属さない汎用OAuthを--method指定で開始できる', async t => {
+  const c = await cliFixture(); t.after(c.close);
+  const { owner, operations } = await connectionRequester(c, { delegate: true });
+  const app = await operations.perform({
+    name: 'app.save', input: { ownerId: owner.actor.id, name: 'Custom OAuth app', methodId: 'http:oauth', clientId: 'cli-client' },
+  }, { clientSecret: 'cli-secret', fields: { authorizeUrl: 'https://auth.example/authorize', tokenUrl: 'https://auth.example/token' } });
+  assert.equal('kind' in app && app.kind, 'saved');
+  const started = await c.run(['connect', '--method', 'http:oauth', '--owner', owner.actor.id]);
+  assert.equal(started.code, 0, started.stderr);
+  const result = JSON.parse(started.stdout) as { kind: string; authorizationUrl: string };
+  assert.equal(result.kind, 'authorize');
+  assert.equal(new URL(result.authorizationUrl).origin + new URL(result.authorizationUrl).pathname, 'https://auth.example/authorize');
 });
 
 for (const [methodId, output, first, next] of [

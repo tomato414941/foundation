@@ -27,6 +27,7 @@ const labels: Record<string, string> = {
   'API key in header': 'httpHeaderKey',
   'API key in query': 'httpQueryKey',
   'URL without authentication': 'httpUrlOnly',
+  'OAuth 2.0': 'httpOauth',
 };
 
 export function connectionKeyLabel(name: string): 'apiKey' | 'adminApiKey' | undefined {

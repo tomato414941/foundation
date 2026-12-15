@@ -1514,39 +1514,33 @@ class BrowserTests(unittest.TestCase):
         expect(page.get_by_role("heading", name="AI GitHub connection", exact=True)).to_be_visible()
         self.assertEqual(page.url, connection_path)
 
-    def test_独立した接続方法を登録しOAuthアプリを対応する方法に結び付ける(self):
+    def test_汎用OAuthアプリを作成してURLを暗号化保存し接続に結び付ける(self):
         page, principal = self.passkey_account("Method owner")
         root = f"{ORIGIN}/p/{principal['id']}"
-        page.goto(root + "/methods/new")
-        page.get_by_role("textbox", name="名前", exact=True).fill("Workspace sign-in")
-        page.get_by_role("textbox", name="定義（JSON）", exact=True).fill(json.dumps({"kind": "oauth", "config": {
-            "authorizeUrl": "https://provider.example/authorize", "tokenUrl": "https://provider.example/token",
-            "fields": [{"name": "workspace", "label": "Workspace", "required": True}],
-        }}))
-        page.get_by_role("button", name="作成", exact=True).click()
-        expect(page.get_by_role("heading", name="Workspace sign-in", exact=True)).to_be_visible()
-        method_id = page.url.rsplit("/", 1)[1]
         page.goto(root + "/items/new?as=application")
         self.select(page, "サービス", "一覧にないサービス")
-        self.select(page, "接続方法", "Workspace sign-in")
-        page.get_by_role("textbox", name="名前", exact=True).fill("Workspace application")
+        self.select(page, "接続方法", "OAuth 2.0")
+        page.get_by_role("textbox", name="名前", exact=True).fill("Generic OAuth app")
         page.get_by_label("クライアントID").fill("browser-client")
         page.get_by_label("クライアントシークレット").fill("browser-client-secret")
-        page.get_by_label("Workspace", exact=False).fill("workspace-name")
+        page.get_by_label("認可URL", exact=False).fill("https://provider.example/authorize")
+        page.get_by_label("トークンURL", exact=False).fill("https://provider.example/token")
         page.get_by_role("button", name="作成", exact=True).click()
-        expect(page.get_by_role("heading", name="Workspace application", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="Generic OAuth app", exact=True)).to_be_visible()
         application = page.request.get(ORIGIN + "/api/resources/" + page.url.rsplit("/", 1)[1]).json()
-        self.assertEqual(application["data"]["application"]["methodId"], method_id)
+        self.assertEqual(application["data"]["application"]["methodId"], "http:oauth")
+        self.assertEqual(application["data"]["application"]["fields"], {})
         page.get_by_role("link", name="編集", exact=True).click()
-        expect(page.get_by_label("Workspace", exact=False)).to_have_value("workspace-name")
+        expect(page.get_by_label("認可URL", exact=False)).to_have_value("https://provider.example/authorize")
+        expect(page.get_by_label("トークンURL", exact=False)).to_have_value("https://provider.example/token")
         application_edit_path = page.url
-        page.goto(root + "/items/new?as=connection&method=" + method_id)
-        expect(page.get_by_role("combobox", name="接続方法", exact=True)).to_have_text("Workspace sign-in")
-        expect(page.get_by_role("combobox", name="接続用アプリ", exact=True)).to_have_text("Workspace application")
+        page.goto(root + "/items/new?as=connection&method=http:oauth")
+        expect(page.get_by_role("combobox", name="接続方法", exact=True)).to_have_text("OAuth 2.0")
+        expect(page.get_by_role("combobox", name="接続用アプリ", exact=True)).to_have_text("Generic OAuth app")
         expect(page.get_by_role("button", name="接続する", exact=True)).to_be_enabled()
         page.screenshot(path=str(ARTIFACTS / "connection-oauth-app-ja.png"), full_page=True, animations="disabled")
         catalog = page.request.get(ORIGIN + "/api/connection-methods").json()
-        catalog["items"] = [method for method in catalog["items"] if method["id"] != method_id]
+        catalog["items"] = [method for method in catalog["items"] if method["id"] != "http:oauth"]
         page.route(ORIGIN + "/api/connection-methods", lambda route: route.fulfill(json=catalog))
         page.goto(application_edit_path)
         expect(page.get_by_label("クライアントID", exact=True)).to_have_value("browser-client")
@@ -1928,22 +1922,17 @@ class BrowserTests(unittest.TestCase):
 
     def test_デバイス認証の依頼でコードを表示しサービスでの許可と拒否と期限切れを反映する(self):
         owner, principal = self.passkey_account("Device connection owner")
-        sender, requester = self.passkey_account("Device connection requester")
-        created = owner.request.post(ORIGIN + "/api/principals/" + principal["id"] + "/resources", data={
-            "kind": "method", "name": "Device test", "definition": {"name": "Device test", "kind": "oauth", "config": {
-                "grantType": "urn:ietf:params:oauth:grant-type:device_code", "clientAuth": "none",
-                "deviceAuthorizationUrl": "https://device.example/start", "tokenUrl": "https://device.example/token",
-                "browserTokenExchange": "available",
-            }, "preparation": {"scopeSelection": "hidden"}},
-        }, headers={"origin": ORIGIN})
-        self.assertTrue(created.ok, created.text())
-        method = created.json()
-        for relation in ["reader", "user"]:
-            shared = owner.request.post(ORIGIN + "/api/relations", data={
-                "subjectId": requester["id"], "relation": relation, "objectId": method["id"],
-            }, headers={"origin": ORIGIN})
-            self.assertTrue(shared.ok, shared.text())
-        owner.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=application&method=" + method["id"])
+        sender, _ = self.passkey_account("Device connection requester")
+        method_id = "github:device"
+        catalog = owner.request.get(ORIGIN + "/api/connection-methods").json()
+        for entry in catalog["items"]:
+            if entry["id"] == method_id:
+                entry["config"]["browserTokenExchange"] = "available"
+                entry["registration"]["browserExchange"] = "available"
+                entry["registration"]["device"] = "browser"
+                entry["preparation"] = {"scopeSelection": "hidden"}
+        owner.context.route(ORIGIN + "/api/connection-methods", lambda route: route.fulfill(json=catalog))
+        owner.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=application&method=" + method_id)
         owner.get_by_role("textbox", name="名前", exact=True).fill("Device application")
         owner.get_by_label("クライアントID", exact=True).fill("browser-device-client")
         owner.get_by_role("button", name="作成", exact=True).click()
@@ -1953,28 +1942,28 @@ class BrowserTests(unittest.TestCase):
         headers = {"access-control-allow-origin": ORIGIN, "access-control-allow-methods": "POST, OPTIONS", "access-control-allow-headers": "*"}
         def issue(route):
             route.fulfill(json={"device_code": "private-browser-device-code", "user_code": "WXYZ-ABCD",
-                                "verification_uri": "https://device.example/activate", "expires_in": 600, "interval": 1}, headers=headers)
+                                "verification_uri": "https://github.com/login/device", "expires_in": 600, "interval": 1}, headers=headers)
         def poll(route):
             if state["result"] == "approved":
                 route.fulfill(json={"access_token": "private-browser-device-token", "token_type": "bearer"}, headers=headers)
             else:
                 route.fulfill(json={"error": "authorization_pending" if state["result"] == "pending" else state["result"]}, status=400, headers=headers)
-        owner.context.route("https://device.example/start", issue)
-        owner.context.route("https://device.example/token", poll)
+        owner.context.route("https://github.com/login/device/code", issue)
+        owner.context.route("https://github.com/login/oauth/access_token", poll)
         for result, message in [
-            ("approved", "Device testへの接続が完了しました"),
+            ("approved", "GitHubへの接続が完了しました"),
             ("access_denied", "サービスで接続が拒否されました。"),
             ("expired_token", "確認コードの有効期限が切れました。接続を最初からやり直してください。"),
         ]:
             with self.subTest(result=result):
                 state["result"] = "pending"
                 asked = sender.request.post(ORIGIN + "/api/requests", data={"to": principal["id"], "operation": {
-                    "name": "connection.connect", "input": {"ownerId": "$approver", "methodId": method["id"]},
+                    "name": "connection.connect", "input": {"ownerId": "$approver", "methodId": method_id},
                 }}, headers={"origin": ORIGIN})
                 self.assertTrue(asked.ok, asked.text())
                 request = asked.json()
                 owner.goto(ORIGIN + "/requests/" + request["id"])
-                owner.get_by_role("button", name="Device testで接続する", exact=True).click()
+                owner.get_by_role("button", name="GitHubで接続する", exact=True).click()
                 expect(owner.locator("code").filter(has_text="WXYZ-ABCD")).to_be_visible()
                 expect(owner.get_by_text("サービスでの許可を待っています。", exact=True)).to_be_visible()
                 self.assertEqual(urlparse(owner.url).path, "/requests/" + request["id"])
@@ -1990,7 +1979,7 @@ class BrowserTests(unittest.TestCase):
                     completed = performed(sender, request["id"])
                     self.assertEqual(completed["state"], "succeeded")
                     saved = owner.request.get(ORIGIN + "/api/resources/" + completed["result"]["id"]).json()
-                    self.assertEqual(saved["data"]["connection"]["methodId"], method["id"])
+                    self.assertEqual(saved["data"]["connection"]["methodId"], method_id)
                     self.assertEqual(saved["data"]["connection"]["appId"], app_id)
 
     def test_CLIが必要な方式を認可前に案内し暗号化した入力からCLIへ引き継ぐ(self):

@@ -10,23 +10,22 @@ import { CatalogEntry, CatalogMethod, Resource, applicationOf, connectionOf, lis
 import type { CatalogConnectionMethod, ResourceKindName, ResourceView } from '../../shared/contracts';
 import { AppMaterial } from '../../shared/connections';
 import type { ConnectionState } from '../../shared/connections';
-import { actionResult, api, ApiFailure, formText, jsonField, session } from './api';
+import { actionResult, api, ApiFailure, formText, session } from './api';
 import { requireKeys } from './keys';
 import { operationClient, custodyClient } from './custody';
 import { ConnectionFields, connectionNeedsMaterial, ConnectionMethodHelp, ConnectionPreparation, connectionFields, connectionInitialValues } from './connection-form';
 import { ServiceFields } from './connection-fields';
-import { ErrorNotice, JsonField, Page, Panel, SaveBar } from './components';
-import { resourceKind, resourcePath, sectionFor } from './navigation';
+import { ErrorNotice, Page, Panel, SaveBar } from './components';
+import { resourceKind, resourcePath } from './navigation';
 import { useWorkspace } from './routes/workspace';
 import { connectionKeyLabel, connectionMethodName } from './connection-method-labels';
 import { connectionMethod } from '../../shared/connection-methods';
 import { connectionSubmission } from './operation-forms/connections';
-// What the form makes: an item's values, a connection to a service that an item holds, an application registered at a
-// service, or one of the other kinds. An item there is says which it is; a new one is asked for with "as".
+// What the form makes: an item's values, a connection to a service that an item holds, or an application registered at a
+// service. An item there is says which it is; a new one is asked for with "as".
 type Making = ResourceKindName | 'connection' | 'app';
 function making(section: string | undefined, resource: ResourceView | null, as: string | null): Making {
-  const kind = resourceKind(section);
-  if (kind !== 'item') return kind;
+  resourceKind(section);
   if (resource) return connectionOf(resource) ? 'connection' : applicationOf(resource) ? 'app' : 'item';
   return as === 'connection' ? 'connection' : as === 'application' ? 'app' : 'item';
 }
@@ -88,7 +87,7 @@ export async function formLoader({ params, request }: LoaderFunctionArgs) {
     }
     if (kind === 'connection' && !replaced) {
       const state = await client.connection(resource.id);
-      pinnedMethod = methods?.items.find(method => method.id === state.methodId) ?? { ...state.method, id: state.methodId, builtin: false, availability: 'ready', defaultName: state.method.name,
+      pinnedMethod = methods?.items.find(method => method.id === state.methodId) ?? { ...state.method, id: state.methodId, availability: 'ready', defaultName: state.method.name,
         registration: { kind: connectionMethod(state.method).browserAuthorization ? 'authorization' : 'input', device: 'browser', browserExchange: 'unknown', tokenAlternatives: [] } };
       connection = connectionInitialValues(state);
     }
@@ -161,7 +160,6 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
       if (!('flow' in progress)) throw new ApiFailure('invalid_input');
       return redirect('/connections/' + progress.flow.id);
     }
-    let body: Record<string, unknown> = { kind, name };
     if (kind === 'item') {
       await requireKeys();
       const client = await operationClient();
@@ -182,29 +180,15 @@ export async function formAction({ params, request }: ActionFunctionArgs) {
       if (!('kind' in result) || result.kind !== 'saved') throw new ApiFailure('invalid_input');
       return redirect(resourcePath(result.resource));
     }
-    if (kind === 'app') {
-      await requireKeys();
-      const client = await operationClient();
-      const result = await client.perform({ name: 'app.save', input: {
-        ownerId: owner, name,
-        ...(existing ? { resourceId: existing.id, version } : {}),
-        methodId: formText(form, 'methodId'), clientId: formText(form, 'clientId'),
-      } }, { clientSecret: formText(form, 'clientSecret') || undefined, fields: connectionFields(form) });
-      if (!('kind' in result) || result.kind !== 'saved') throw new ApiFailure('invalid_input');
-      return redirect(resourcePath(result.resource));
-    } else if (kind === 'service' || kind === 'method')
-      body.definition = { ...jsonField<Record<string, unknown>>(form, 'definition', {}), name };
-    if (existing) {
-      delete body.kind;
-      delete body.methodId;
-      body.version = version;
-    }
-    const result = await api(
-      existing ? '/resources/' + existing.id : `/principals/${owner}/resources`,
-      { method: existing ? 'PATCH' : 'POST', body },
-      Resource,
-    );
-    return redirect(resourcePath(result));
+    await requireKeys();
+    const client = await operationClient();
+    const result = await client.perform({ name: 'app.save', input: {
+      ownerId: owner, name,
+      ...(existing ? { resourceId: existing.id, version } : {}),
+      methodId: formText(form, 'methodId'), clientId: formText(form, 'clientId'),
+    } }, { clientSecret: formText(form, 'clientSecret') || undefined, fields: connectionFields(form) });
+    if (!('kind' in result) || result.kind !== 'saved') throw new ApiFailure('invalid_input');
+    return redirect(resourcePath(result.resource));
   });
 }
 // The form starts over when what it makes or the service it is for changes, as when a service is chosen for a new item.
@@ -221,7 +205,7 @@ function FormPage() {
   const existing = data.resource;
   const back = existing
     ? resourcePath(existing)
-    : `/p/${principal.id}/${data.kind === 'connection' || data.kind === 'app' ? 'items' : sectionFor(data.kind)}`;
+    : `/p/${principal.id}/items`;
   const eligibleMethods = data.methods.filter((item) => data.kind !== 'app' || connectionMethod(item).requiresApp);
   const preferred = (methods: CatalogConnectionMethod[]) =>
     methods.find(method => method.id === 'http:bearer') ??
@@ -464,30 +448,6 @@ function FormPage() {
               <ConnectionPreparation method={data.kind === 'connection' ? method : undefined}
                 initial={data.connection} newConnection={data.kind === 'connection' && !existing}
                 />
-              {(data.kind === 'service' || data.kind === 'method') && (
-                <JsonField
-                  name="definition"
-                  label={t('definition')}
-                  rows={15}
-                  value={
-                    existing?.kind === 'service' || existing?.kind === 'method'
-                      ? existing.data
-                      : data.kind === 'method'
-                        ? {
-                            kind: 'token',
-                            config: {
-                              fields: [
-                                { name: 'token', label: 'API key', secret: true, required: true },
-                              ],
-                              outputs: { API_KEY: '/token' },
-                            },
-                          }
-                        : {
-                            methods: {},
-                          }
-                  }
-                />
-              )}
             </>
           {!methodUnavailable && !appMissing && (
             <SaveBar

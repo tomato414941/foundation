@@ -42,11 +42,7 @@ export const RoleOf = {
   manage_credentials: 'credential_manager',
   export: 'exporter',
 } as const satisfies Record<ActionName, string>;
-export const ResourceKind = z.enum([
-  'item',
-  'service',
-  'method',
-]);
+export const ResourceKind = z.enum(['item']);
 export type ResourceKindName = z.infer<typeof ResourceKind>;
 export const PublicKey = z
   .object({
@@ -276,7 +272,6 @@ export const MethodDefinition = z.discriminatedUnion('kind', [OAuthMethod, Token
 export type MethodDescription = z.infer<typeof MethodDefinition>;
 const methodCatalogMetadata = {
   id: z.string().min(1),
-  builtin: z.boolean(),
   availability: z.enum(['ready', 'app-required', 'unavailable']),
   defaultName: Name,
   registration: z.object({ kind: z.enum(['input', 'authorization']),
@@ -320,7 +315,6 @@ export type ServiceDefinitionInput = z.infer<typeof ServiceInputDefinition>;
 export type ServiceDescription = z.infer<typeof ServiceDefinition>;
 export const CatalogEntry = ServiceMetadata.extend({
   id: z.string(),
-  builtin: z.boolean(),
   methods: z.record(MethodKey, CatalogMethod),
 });
 export type CatalogService = z.infer<typeof CatalogEntry>;
@@ -442,48 +436,29 @@ export const ItemResource = z.object({
         fields: z.record(z.string(), z.string()).default({}), generation: Id.optional() }) }),
   ]),
 });
-export const ServiceResource = z.object({
-  ...resourceBase,
-  kind: z.literal('service'),
-  data: ServiceDefinition,
-});
-export const MethodResource = z.object({
-  ...resourceBase,
-  kind: z.literal('method'),
-  data: MethodDefinition,
-});
-export const Resource = z.discriminatedUnion('kind', [
-  ItemResource,
-  ServiceResource,
-  MethodResource,
-]);
+export const Resource = ItemResource;
 export type ResourceView = z.infer<typeof Resource>;
 export type ItemView = z.infer<typeof ItemResource>;
 // An item that holds a connection to a service, as its readers see it.
 export type ConnectionView = ItemView & { data: Extract<ItemView['data'], { kind: 'connection' }> };
 export const holdsConnection = (resource: ResourceView): resource is ConnectionView =>
-  resource.kind === 'item' && resource.data.kind === 'connection';
+  resource.data.kind === 'connection';
 export type ConnectionData = z.infer<typeof ConnectionViewData>;
 // The connection an item holds, or the application it is, as its readers see it.
 export const connectionOf = (resource: ResourceView | null | undefined) =>
-  resource?.kind === 'item' && resource.data.kind === 'connection' ? resource.data.connection : undefined;
+  resource?.data.kind === 'connection' ? resource.data.connection : undefined;
 export const applicationOf = (resource: ResourceView | null | undefined) =>
-  resource?.kind === 'item' && resource.data.kind === 'application' ? resource.data.application : undefined;
+  resource?.data.kind === 'application' ? resource.data.application : undefined;
 // What a list of items is narrowed to: those that hold a connection, or those that are applications.
 export const ItemHolding = z.enum(['connection', 'application']);
 // What an item is to a service: values kept on their own, a connection it holds to one, or an application registered at
 // one. It is decided when the item is made.
 export const itemStandings = ['values', ...ItemHolding.options] as const;
 export const standingOf = (data: { kind: (typeof itemStandings)[number] }): (typeof itemStandings)[number] => data.kind;
-export const NewResource = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('service'), name: Name, definition: ServiceInputDefinition }).strict(),
-  z.object({ kind: z.literal('method'), name: Name, definition: MethodDefinition }).strict(),
-]);
 export const UpdateResource = z
   .object({
     version: z.number().int().positive(),
     name: Name.optional(),
-    definition: z.union([ServiceInputDefinition, MethodDefinition]).optional(),
   })
   .strict();
 

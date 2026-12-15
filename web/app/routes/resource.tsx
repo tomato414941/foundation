@@ -87,13 +87,13 @@ export default function ResourceDetail() {
     >
       <ErrorNotice error={result && 'error' in result ? result.error : null} />
       <Panel><BoxDetails item={item} /></Panel>
-      {item.kind === 'item' && item.data.kind === 'application' && (
+      {item.data.kind === 'application' && (
         <Panel>
           <Detail label={t('kind')}>{t('app')}</Detail>
           <Detail label={t('clientId')}>{item.data.application.clientId}</Detail>
         </Panel>
       )}
-      {item.kind === 'item' && item.data.kind === 'values' && (
+      {item.data.kind === 'values' && (
         <Panel title={t('values')}>
           <div className="divide-y">
             {item.data.values.map(value => <ItemValueRow key={value.name} itemId={item.id} value={value}
@@ -101,11 +101,6 @@ export default function ResourceDetail() {
               principalId={session.principal!.id} opens={can('reveal')} />)}
           </div>
         </Panel>
-      )}
-      {item.kind === 'method' && can('use') && (
-        <Button variant="ghost" asChild>
-          <Link to={`/p/${item.ownerId}/items/new?as=connection&method=${item.id}`}>{t('connect')}</Link>
-        </Button>
       )}
       {can('delete') && (
         <div className="flex min-w-0 flex-wrap items-center">

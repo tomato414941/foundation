@@ -307,7 +307,7 @@ test('APIの入力を検証し、公開したOpenAPIに呼び出し方法を示�
   assert.equal(unauthorized.statusCode, 401, unauthorized.body);
   const schema = await app.inject({ url: '/api/openapi.json' });
   assert.equal(schema.statusCode, 200, schema.body);
-  assert.ok(schema.json().paths['/api/principals/{id}/resources'].post.requestBody);
+  assert.ok(schema.json().paths['/api/relations'].post.requestBody);
   assert.ok(schema.json().paths['/api/principals/{id}/principals'].post.requestBody);
 });
 

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Client } from './client.js';
 import { heldBy } from './holdings.js';
-import { CatalogEntry, Id, Name, Relation, Resource, holdsConnection, listOf } from '../../shared/contracts.js';
+import { CatalogEntry, CatalogMethod, Id, Name, Relation, Resource, holdsConnection, listOf } from '../../shared/contracts.js';
 import type { CatalogConnectionMethod, CatalogService, ConnectionView } from '../../shared/contracts.js';
 import { ConnectService, OperationView, RequestView } from '../../shared/operations.js';
 import type { OperationRecordView, RequestRecordView } from '../../shared/operations.js';
@@ -54,6 +54,13 @@ export async function chooseMethod(client: Client, input: { service?: string; me
   const wanted = input.service?.toLowerCase();
   const service = wanted ? catalog.items.find(entry => entry.id.toLowerCase() === wanted || entry.name.toLowerCase() === wanted)
     : catalog.items.find(entry => Object.values(entry.methods).some(method => method.id === input.methodId));
+  if (!service && !wanted && input.methodId) {
+    const methods = await client.json('/api/connection-methods', {}, listOf(CatalogMethod));
+    const method = methods.items.find(item => item.id === input.methodId);
+    if (!method || method.availability === 'unavailable' || !input.needs.every(name => outputsOf(method).includes(name)))
+      throw new Error('Choose an available connection method.');
+    return { service: null as CatalogService | null, method };
+  }
   if (!service) throw new Error(input.service ? 'No service is named ' + input.service + '. Check foundation api GET /api/catalog.'
     : 'Choose an available connection method.');
   let candidates = Object.values(service.methods).filter(method => method.availability !== 'unavailable' &&
@@ -110,14 +117,14 @@ export function handedOver(operation: OperationRecordView, method: CatalogConnec
 // The ready connections the caller may use that were made with the method named, give the outputs and hold every
 // permission asked for, from the owner's list or among items shared with the caller.
 export async function existingConnections(client: Client, input: {
-  owner: string; canListOwner: boolean; service: CatalogService; methodId?: string; outputs: string[]; scopes: string[];
+  owner: string; canListOwner: boolean; service: CatalogService | null; methodId?: string; outputs: string[]; scopes: string[];
 }) {
   const { owner, canListOwner, service, methodId, outputs, scopes } = input;
   const matches = (item: z.infer<typeof Resource>): item is ConnectionView => {
     if (item.ownerId !== owner || !holdsConnection(item) || !item.permissions.includes('reveal')) return false;
     const { connection } = item.data;
     return (connection.kind === 'entered' || connection.state === 'ready') &&
-      connection.services.some(entry => entry.id === service.id) &&
+      (!service || connection.services.some(entry => entry.id === service.id)) &&
       (!methodId || connection.methodId === methodId) &&
       outputs.every(name => connection.outputs.includes(name)) &&
       scopes.every(scope => connection.kind === 'managed' && connection.scopes.includes(scope));

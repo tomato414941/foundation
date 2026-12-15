@@ -3,7 +3,8 @@ import { ApplicationMetadata, CatalogMethod, Id, Resource, listOf } from '../con
 import type { JsonValue } from '../contracts.js';
 import { canonical } from '../digest.js';
 import { AppMaterial, connectionLabels, connectionMetadata, keepsFields, requiresApp, sealedConnection } from '../connections.js';
-import { suppliedConnectionFields, visibleConnectionFields } from '../connection-fields.js';
+import { connectionValues, suppliedConnectionFields, visibleConnectionFields } from '../connection-fields.js';
+import { expandUrl } from '../oauth.js';
 import { encode } from '../encryption.js';
 import { catalogDefinition, connectionMethod, selectScopes } from '../connection-methods.js';
 import { registrationMaterial, registrationApplication } from '../connection-registration.js';
@@ -23,11 +24,13 @@ class ConnectionOperations {
   private async prepareFields(plan: KeyholderPlan, material: PrivateOperationInput): Promise<OperationResultView | null> {
     const { name, input } = plan;
     const method = await this.method(String(input.methodId)), definitions = method.kind === 'aws' ? [] : method.config.fields;
-    let fields = visibleConnectionFields(definitions, material.fields ?? {});
-    if (name === 'connection.connect' && input.appId) {
+    const connectionOnly = name === 'connection.connect' && input.appId;
+    const editable = connectionOnly ? definitions.filter(field => field.visibility !== 'application') : definitions;
+    let fields = visibleConnectionFields(editable, material.fields ?? {});
+    if (connectionOnly) {
       const app = await this.client.custody.api.json('/api/resources/' + Id.parse(input.appId), {}, Resource);
       if (app.kind !== 'item' || app.data.kind !== 'application') throw new Error('Choose a connection application.');
-      fields = { ...app.data.application.fields, ...fields };
+      fields = { ...visibleConnectionFields(definitions, app.data.application.fields), ...fields };
     }
     const prepared = input.fields as Record<string, string> | undefined;
     const completed = suppliedConnectionFields(definitions, prepared ?? {}, fields);
@@ -45,13 +48,28 @@ class ConnectionOperations {
     // What this device cannot open of the application is entered again.
     const old = previous?.opens ? await this.client.custody.application(previous.content) : null;
     const method = await this.method(application.methodId);
-    const fields = suppliedConnectionFields(method.kind === 'aws' ? [] : method.config.fields, application.fields ?? {}, material.fields ?? {});
+    const definitions = method.kind === 'aws' ? [] : method.config.fields;
+    const fields = suppliedConnectionFields(definitions, application.fields ?? {}, material.fields ?? {});
+    const appDefinitions = definitions.map(field => ({
+      ...field,
+      required: field.required !== false && (field.secret !== false || field.visibility === 'application'),
+    }));
+    const defaults = method.kind === 'oauth' ? method.config.defaults : {};
+    const values = connectionValues(appDefinitions, fields, defaults);
+    const urls = method.kind === 'oauth'
+      ? [method.config.authorizeUrl, method.config.tokenUrl, method.config.deviceAuthorizationUrl]
+      : method.kind === 'ovh' ? [method.config.apiBaseUrl] : [];
+    for (const template of urls) {
+      if (!template) continue;
+      const needed = [...template.matchAll(/\{[+#./;?&]?([^}]+)\}/g)].flatMap(match => match[1]!.split(','));
+      if (needed.every(key => Boolean(values[key]))) expandUrl(template, values);
+    }
     const same = old && old.methodId === application.methodId && old.clientId === application.clientId && canonical(old.fields) === canonical(fields);
     const app = AppMaterial.parse({ format: 1, methodId: application.methodId, clientId: application.clientId, fields,
       generation: same ? old.generation : crypto.randomUUID(),
       ...(material.clientSecret || old?.clientSecret ? { clientSecret: material.clientSecret || old?.clientSecret } : {}) });
     const metadata = ApplicationMetadata.parse({ methodId: app.methodId, clientId: app.clientId, generation: app.generation,
-      fields: visibleConnectionFields(method.kind === 'aws' ? [] : method.config.fields, fields) });
+      fields: visibleConnectionFields(definitions, fields) });
     const resource = await this.client.custody.saveApplication({ id: destination.resourceId ?? crypto.randomUUID(),
       ownerId: destination.ownerId }, destination.name, encode(canonical(app)), metadata, { previous,
       commit: async write => Resource.parse((await this.client.commit(plan, write as unknown as JsonValue)).result) });
@@ -80,13 +98,18 @@ class ConnectionOperations {
       return this.client.proceed(await this.client.configure(plan, { appId: application.resource.id }), material);
     }
     const appId = connection.appId;
+    const definitions = method.kind === 'aws' ? [] : method.config.fields;
+    const connectionMaterialFields = appId
+      ? Object.fromEntries(Object.entries(material.fields ?? {}).filter(([key]) =>
+        definitions.find(field => field.name === key)?.visibility !== 'application'))
+      : (material.fields ?? {});
     if (!connectionMethod(method).browserAuthorization) {
       const previous = connection.connectionId ? await this.client.custody.latest(connection.connectionId) : undefined;
       const old = previous?.opens ? await this.client.custody.connection(connection.connectionId!) : undefined;
       const app = registrationApplication({ methodId: connection.methodId, method, appId,
         app: appId ? await this.client.custody.application((await this.client.custody.read(appId)).content) : null });
       const state = registrationMaterial({ methodId: connection.methodId, method, appId: appId ?? null, app,
-        fields: suppliedConnectionFields(connectionMethod(method).fields, connection.fields ?? {}, material.fields ?? {}),
+        fields: suppliedConnectionFields(connectionMethod(method).fields, connection.fields ?? {}, connectionMaterialFields),
         scopes: method.kind === 'oauth' ? selectScopes(method.config.scopes, connection.scopes) : [], aws: material.aws }, old);
       const target = { id: connection.connectionId ?? crypto.randomUUID(), ownerId: connection.ownerId };
       const commit = async (write: unknown) => {
@@ -103,7 +126,7 @@ class ConnectionOperations {
       return { kind: 'saved', resource, operationId: id };
     }
     return this.client.connections.start(plan, method,
-      suppliedConnectionFields(method.kind === 'aws' ? [] : method.config.fields, connection.fields ?? {}, material.fields ?? {}));
+      suppliedConnectionFields(definitions, connection.fields ?? {}, connectionMaterialFields));
   }
 }
 export function connectionOperations(client: KeyholderClient) {

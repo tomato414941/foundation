@@ -30,7 +30,6 @@ import {
   DialogTrigger,
 } from './components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from './components/ui/tooltip';
-import { TextareaField } from './form-fields';
 
 export function Page({
   title,
@@ -227,33 +226,6 @@ export function JsonView({ value }: { value: unknown }) {
     <pre className="m-0 max-h-[480px] overflow-auto rounded-lg border bg-background/60 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere">
       {JSON.stringify(value, null, 2)}
     </pre>
-  );
-}
-
-export function JsonField({
-  name,
-  label,
-  value = {},
-  rows = 6,
-  helperText,
-}: {
-  name: string;
-  label: string;
-  value?: unknown;
-  rows?: number;
-  helperText?: string;
-}) {
-  const { t } = useTranslation();
-  return (
-    <TextareaField
-      name={name}
-      label={label}
-      defaultValue={JSON.stringify(value, null, 2)}
-      rows={rows}
-      hint={helperText ?? t('jsonHelp')}
-      spellCheck={false}
-      className="font-mono text-xs"
-    />
   );
 }
 
