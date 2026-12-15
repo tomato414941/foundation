@@ -472,3 +472,43 @@ test('移行でアイテムを値・入力した接続・管理する接続・�
   await assert.rejects(f.resources.insert(owner.actor.id, 'item', 'Client', { kind: 'application',
     values: [{ name: 'application', hidden: true, bytes: 0 }], application: registered }), { code: '23505' });
 });
+
+test('移行でアカウント統合用の列と未完了の統合チャレンジを削除し、統合済みプリンシパルが残っていれば止める', async t => {
+  const f = await fixture(); t.after(f.close);
+  const target = await f.person('Target'), source = await f.person('Source');
+  const applied = async () => !!await f.db.one("SELECT 1 FROM schema_migrations WHERE name='027-no-account-merge'");
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='027-no-account-merge';
+    ALTER TABLE principals ADD COLUMN retired_at timestamptz,
+      ADD COLUMN merged_into uuid REFERENCES principals(id) ON DELETE SET NULL CHECK (merged_into <> id)`);
+  const mergeChallenge = randomUUID(), emailMergeChallenge = randomUUID(), normalEmailChallenge = randomUUID();
+  await f.db.pool.query(
+    `INSERT INTO challenges(id,kind,principal_id,data,expires_at) VALUES
+      ($1,'merge',$4,$5,now()+interval '10 minutes'),
+      ($2,'email',NULL,$6,now()+interval '10 minutes'),
+      ($3,'email',NULL,$7,now()+interval '10 minutes')`,
+    [
+      mergeChallenge,
+      emailMergeChallenge,
+      normalEmailChallenge,
+      target.actor.id,
+      JSON.stringify({ from: source.actor.id, credentialId: randomUUID() }),
+      JSON.stringify({ email: 'source@example.test', tokenHash: 'h1', returnTo: '/account', mergeTo: target.actor.id }),
+      JSON.stringify({ email: 'keep@example.test', tokenHash: 'h2', returnTo: '/' }),
+    ],
+  );
+  await f.db.pool.query('UPDATE principals SET retired_at=now(),merged_into=$2 WHERE id=$1', [source.actor.id, target.actor.id]);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /retired or merged principals/);
+  assert.equal(await applied(), false);
+
+  await f.db.pool.query('UPDATE principals SET retired_at=NULL,merged_into=NULL WHERE id=$1', [source.actor.id]);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  assert.equal(await applied(), true);
+  const columns = await f.db.all<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema=current_schema() AND table_name='principals' AND column_name IN ('retired_at','merged_into')`,
+  );
+  assert.deepEqual(columns, []);
+  const remaining = await f.db.all<{ id: string }>('SELECT id FROM challenges ORDER BY id');
+  assert.deepEqual(remaining.map(row => row.id), [normalEmailChallenge]);
+});

@@ -1,10 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import type { Actor } from './authorization.js';
-import { principal } from './authorization.js';
 import type { Context } from './context.js';
 import { serviceMethod } from './resources.js';
 import type { ResourceRow } from './resources.js';
-import type { SealedItemValue } from '../shared/custody.js';
 import { fail } from './errors.js';
 
 export class Accounts {
@@ -14,10 +11,9 @@ export class Accounts {
     await c.authorization.requirePrincipal(actor, id, 'export');
     yield JSON.stringify({
       format: 'foundation',
-      version: 8,
+      version: 9,
       exportedAt: new Date().toISOString(),
       principal: await c.principals.view(actor, await c.principals.get(id)),
-      mergedIdentities: await c.db.all('SELECT id,name,public_key AS "publicKey",retired_at AS "retiredAt" FROM principals WHERE merged_into=$1 ORDER BY retired_at,id', [id]),
     }) + '\n';
     let after: string | null = null;
     for (;;) {
@@ -99,142 +95,5 @@ export class Accounts {
       await connection.query('DELETE FROM operations WHERE owner_id IS NULL AND request_id IS NULL AND actor_id=$1', [id]);
       await connection.query('DELETE FROM principals WHERE id=$1', [id]);
     });
-  }
-  async passkeyProof(actor: Actor, browser: string, input: { challengeId: string; credential: unknown }) {
-    const c = this.context,
-      proof = await c.authentication.verifyPasskey(browser, input, actor);
-    await c.authentication.signout(proof.actor);
-    if (proof.principalId === actor.id)
-      fail(400, 'same_account', 'Choose a passkey belonging to the other account.');
-    const id = randomUUID();
-    await c.db.pool.query(
-      "INSERT INTO challenges(id,kind,principal_id,data,expires_at) VALUES($1,'merge',$2,$3,now()+interval '10 minutes')",
-      [id, actor.id, JSON.stringify({ from: proof.principalId, credentialId: proof.credentialId })],
-    );
-    return { id, fromId: proof.principalId, wrappedKey: proof.wrappedKey, publicKey: proof.publicKey };
-  }
-  private async proof(actor: Actor, id: string) {
-    await this.context.authorization.active(actor);
-    const proof = await this.context.db.one<{ data: { from: string; credentialId: string } }>(
-      "SELECT data FROM challenges WHERE id=$1 AND kind='merge' AND principal_id=$2 AND expires_at>now()",
-      [id, actor.id],
-    );
-    if (!proof) fail(400, 'invalid_proof', 'Verify the other account again.');
-    await this.context.authorization.active({ id: proof.data.from, credentialId: proof.data.credentialId });
-    return proof.data;
-  }
-  async plan(actor: Actor, id: string) {
-    const proof = await this.proof(actor, id),
-      from = await this.context.principals.get(proof.from),
-      resources = await this.context.db.all<ResourceRow>(
-        'SELECT * FROM resources WHERE owner_id=$1 ORDER BY created_at',
-        [from.id],
-      );
-    return {
-      id,
-      from: { id: from.id, name: from.name, publicKey: from.public_key },
-      resources: await Promise.all(resources.map((row) => this.context.resources.view({ id: from.id }, row))),
-      protectedItems: [...await Promise.all(resources.filter(row => row.kind === 'item')
-        .map(async row => ({ id: row.id, version: row.version, content: await this.context.custody.get(row.id) })))],
-      // What the other account holds passes to this one, sealed for whoever uses what this one holds.
-      recipients: await this.context.custody.ownerRecipients(actor.id),
-    };
-  }
-  async merge(actor: Actor, id: string, contents: Record<string, { version: number; content: SealedItemValue }>) {
-    const c = this.context,
-      proof = await this.proof(actor, id),
-      from = await c.principals.get(proof.from),
-      to = await c.principals.get(actor.id);
-    await c.authorization.active({ id: from.id });
-    if (
-      await c.db.one(
-        `SELECT 1 FROM principals WHERE id=ANY($1::uuid[]) AND owner_id IS NOT NULL
-        UNION ALL SELECT 1 FROM relations WHERE principal_id=ANY($1::uuid[]) AND relation='member' LIMIT 1`,
-        [[from.id, to.id]],
-      )
-    )
-      fail(
-        409,
-        'managed_accounts',
-        'Merge personal accounts that are not owned or managed by another principal.',
-      );
-    if ((await c.authorization.holds(from.id, principal(to.id), 'stands')) || (await c.authorization.holds(to.id, principal(from.id), 'stands')))
-      fail(409, 'related_accounts', 'These principals are already connected by ownership or membership.');
-    const rows = await c.db.all<ResourceRow>('SELECT * FROM resources WHERE owner_id=$1', [from.id]);
-    const children = await c.db.one('SELECT 1 FROM principals WHERE owner_id=$1 LIMIT 1', [from.id]);
-    if (children) fail(409, 'owned_principals', 'Transfer owned principals before merging accounts.');
-    for (const row of rows.filter(row => row.kind === 'item')) {
-      const update = contents[row.id];
-      if (!update || update.version !== row.version)
-        fail(409, 'rekey_required', 'Unlock both accounts and seal protected items for the new owner.');
-    }
-    await c.db.transaction(async (connection) => {
-      await connection.query('SELECT pg_advisory_xact_lock(736023743)');
-      const consumed = await connection.query(
-        "DELETE FROM challenges WHERE id=$1 AND principal_id=$2 AND kind='merge' AND expires_at>now()",
-        [id, to.id],
-      );
-      if (!consumed.rowCount) fail(400, 'invalid_proof', 'Verify the other account again.');
-      await connection.query('SELECT id FROM principals WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE', [
-        [from.id, to.id],
-      ]);
-      for (const row of rows) {
-        let name = row.name;
-        // A name is taken by what else its owner holds of the kind, except among items that reach a service.
-        if (
-          !serviceMethod(row) && await c.db.one(
-            "SELECT 1 FROM resources WHERE owner_id=$1 AND kind=$2 AND name=$3 AND NOT (kind='item' AND data->>'kind'='connection')",
-            [to.id, row.kind, name],
-            connection,
-          )
-        )
-          name = name.slice(0, 150) + ' · ' + row.id;
-        if (row.kind === 'item') {
-          // Both accounts are this person's: the one merged into agrees to receive what the other passes on.
-          await c.custody.transfer({ id: from.id, credentialId: proof.credentialId, agreedBy: to.id }, to.id,
-            { ...contents[row.id]!, id: row.id, name, ownerId: to.id }, connection);
-        } else {
-          await c.resources.changeOwner(row, to.id, connection, name);
-        }
-      }
-      // The lines the other account was given, and those drawn onto it, become this account's.
-      const lines = await c.db.all<{ subject_id: string; relation: string; principal_id: string | null; resource_id: string | null }>(
-        'SELECT subject_id,relation,principal_id,resource_id FROM relations WHERE subject_id=$1 OR principal_id=$1',
-        [from.id],
-        connection,
-      );
-      await connection.query('DELETE FROM relations WHERE subject_id=$1 OR principal_id=$1', [from.id]);
-      for (const line of lines) {
-        const subject = line.subject_id === from.id ? to.id : line.subject_id,
-          target = line.principal_id === from.id ? to.id : line.principal_id;
-        if (subject !== target)
-          await connection.query(
-            'INSERT INTO relations(subject_id,relation,principal_id,resource_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-            [subject, line.relation, target, line.resource_id],
-          );
-      }
-      // What either made stays with the one they become; what is still to be made or answered ends.
-      await connection.query(
-        `UPDATE operations SET state=CASE WHEN state IN ('stopped','in_progress') THEN 'cancelled' ELSE state END,
-        owner_id=CASE WHEN owner_id=$1 THEN $2 ELSE owner_id END,revision=revision+1,updated_at=now() WHERE owner_id=$1 OR actor_id=$1`,
-        [from.id, to.id],
-      );
-      await connection.query(`UPDATE requests SET to_id=CASE WHEN to_id=$1 THEN $2 ELSE to_id END,
-        owner_id=CASE WHEN owner_id=$1 THEN $2 ELSE owner_id END,answered_by=CASE WHEN answered_by=$1 THEN $2 ELSE answered_by END,
-        state=CASE WHEN state='pending' AND from_id=$1 THEN 'withdrawn' WHEN state='pending' THEN 'expired' ELSE state END,
-        answered_at=CASE WHEN state='pending' THEN now() ELSE answered_at END WHERE from_id=$1 OR to_id=$1 OR owner_id=$1 OR answered_by=$1`, [from.id, to.id]);
-      await connection.query(
-        "UPDATE credentials SET principal_id=$2,private_wrap=NULL,data=CASE WHEN kind='key' AND NOT data ? 'publicKey' THEN data||jsonb_build_object('publicKey',$3::jsonb) ELSE data END WHERE principal_id=$1",
-        [from.id, to.id, JSON.stringify(from.public_key)],
-      );
-      await connection.query('DELETE FROM sessions WHERE principal_id=$1', [from.id]);
-      await connection.query('UPDATE audit_log SET owner_id=$2 WHERE owner_id=$1', [from.id, to.id]);
-      // Keep the source identity for signed records and immutable authorship, without allowing it to act again.
-      await connection.query('DELETE FROM challenges WHERE principal_id=$1', [from.id]);
-      await connection.query('UPDATE principals SET merged_into=$2 WHERE merged_into=$1', [from.id, to.id]);
-      await connection.query('UPDATE principals SET retired_at=now(),merged_into=$2 WHERE id=$1', [from.id, to.id]);
-      await c.audit.record(to.id, to.id, 'principal.merge', to.id, { from: from.id }, connection);
-    });
-    return c.principals.view(actor, await c.principals.get(to.id));
   }
 }

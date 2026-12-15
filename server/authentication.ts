@@ -255,7 +255,6 @@ export class Authentication {
     locale: 'ja' | 'en' = 'ja',
     actor?: Actor,
     principalId?: string,
-    mergeTo?: string,
   ) {
     if (!this.mailer.enabled) fail(503, 'email_unavailable', 'Email sign-in is not configured.');
     const email = z.email().max(254).parse(address).trim().toLowerCase();
@@ -263,8 +262,6 @@ export class Authentication {
       if (!actor) fail(401, 'unauthenticated', 'Sign in to add an email address.');
       await this.authorization.requirePrincipal(actor, principalId, 'manage_credentials');
     }
-    if (mergeTo && (!actor || actor.id !== mergeTo))
-      fail(403, 'forbidden', 'Sign in to the account you want to keep.');
     const browserHash = digest(browser);
     const recent = await this.db.one<{ created_at: Date }>(
       "SELECT created_at FROM challenges WHERE kind='email' AND data->>'email'=$1 AND created_at>now()-interval '1 minute' ORDER BY created_at DESC LIMIT 1",
@@ -289,7 +286,7 @@ export class Authentication {
           id,
           browserHash,
           principalId ?? null,
-          JSON.stringify({ email, tokenHash: digest(secret), returnTo: path, ...(mergeTo ? { mergeTo } : {}),
+          JSON.stringify({ email, tokenHash: digest(secret), returnTo: path,
             ...(principalId ? { addedBy: { id: actor!.id, credentialId: actor!.credentialId } } : {}) }),
           expires,
         ],
@@ -315,7 +312,6 @@ export class Authentication {
   ): Promise<
     | SigninResult
     | { attached: true; returnTo: string }
-    | { mergeProof: string; returnTo: string }
     | { registrationProof: string; email: string; returnTo: string }
   > {
     const attempted = await this.db.one<ChallengeRow>(
@@ -335,21 +331,6 @@ export class Authentication {
         [email],
         connection,
       );
-      if (typeof challenge.data.mergeTo === 'string') {
-        if (!credential) fail(400, 'account_not_found', 'This email address is not registered.');
-        if (credential.principal_id === challenge.data.mergeTo)
-          fail(400, 'same_account', 'This address already belongs to the account you are keeping.');
-        const proof = randomUUID();
-        await connection.query(
-          "INSERT INTO challenges(id,kind,principal_id,data,expires_at) VALUES($1,'merge',$2,$3,now()+interval '10 minutes')",
-          [
-            proof,
-            challenge.data.mergeTo,
-            JSON.stringify({ from: credential.principal_id, credentialId: credential.id }),
-          ],
-        );
-        return { mergeProof: proof, returnTo: '/account?merge=' + proof };
-      }
       if (challenge.principal_id) {
         await connection.query('SELECT id FROM principals WHERE id=$1 FOR UPDATE', [challenge.principal_id]);
         const addedBy = challenge.data.addedBy as { id: string; credentialId: string } | undefined;
@@ -361,7 +342,7 @@ export class Authentication {
           fail(
             409,
             'email_in_use',
-            'This address belongs to another principal. Merge the accounts to use it here.',
+            'This address belongs to another principal.',
           );
         if (!credential)
           await connection.query(

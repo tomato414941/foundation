@@ -11,8 +11,6 @@ CREATE TABLE principals (
   owner_id uuid REFERENCES principals(id) ON DELETE RESTRICT CHECK (owner_id <> id),
   -- When it came to its owner, kept by stamp_owned_at.
   owned_at timestamptz,
-  retired_at timestamptz,
-  merged_into uuid REFERENCES principals(id) ON DELETE SET NULL CHECK (merged_into <> id),
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT principals_owned_at CHECK ((owner_id IS NULL) = (owned_at IS NULL))
 );

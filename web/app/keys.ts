@@ -371,20 +371,6 @@ export async function openedExport(principalId: string, signedIn: string) {
   return { file: new Blob(parts, { type: 'application/x-ndjson' }), sealed };
 }
 
-export async function mergeWithPasskey() {
-  const proof = await assertion();
-  const result = await api<{ id: string; fromId: string; wrappedKey: string | null; publicKey: PublicEncryptionKey | null }>(
-    '/account/merge/passkey',
-    {
-      method: 'POST',
-      body: { challengeId: proof.challengeId, credential: verificationCredential(proof.credential) },
-    },
-  );
-  if (result.wrappedKey && proof.secret)
-    await keep(result.fromId, IdentityKeys.parse(await unwrap(result.wrappedKey, proof.secret, result.fromId)));
-  return result;
-}
-
 export async function rekeySharing(path: string) {
   const plan = await api(path, {}, listOf(KeySharingItem));
   if (!plan.items.length) return {};

@@ -154,7 +154,7 @@ export class Authorization {
   }
   async active(actor: Actor, connection: Queryable = this.db.pool) {
     const exists = await this.db.one<{ active: boolean }>(
-      `SELECT EXISTS(SELECT 1 FROM principals WHERE id=$1 AND retired_at IS NULL)
+      `SELECT EXISTS(SELECT 1 FROM principals WHERE id=$1)
       AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM credentials c WHERE c.id=$2 AND c.principal_id=$1 AND (c.expires_at IS NULL OR c.expires_at>now())))
       AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM sessions WHERE id=$3 AND principal_id=$1 AND expires_at>now()))
       AND ($4::uuid IS NULL OR EXISTS(SELECT 1 FROM requests WHERE id=$4 AND state='approved' AND (answered_by=$1 OR from_id=$1))) AS active`,

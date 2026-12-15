@@ -172,7 +172,7 @@ test('CLIで登録してアイテムを保存し、コマンドへ渡して出�
   assert.deepEqual(JSON.parse(openedResult.stdout), { path: opened, sealed: [] });
   assert.equal((await stat(opened)).mode & 0o777, 0o600);
   const entries = (await readFile(opened, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 8]);
+  assert.deepEqual([entries[0].format, entries[0].version], ['foundation', 9]);
   const openedResource = entries.find(item => item.type === 'resource');
   assert.equal(openedResource.custody, undefined);
   assert.deepEqual(openedResource.values.map((value: { name: string; content: string }) =>

@@ -47,10 +47,6 @@ const summaries: Record<string, string> = {
   'POST /api/principals/:id/key-reset/passkey/options': 'Start registering the passkey that will hold the new keys',
   'POST /api/principals/:id/key-reset/passkey': 'Register the passkey that will hold the new keys',
   'POST /api/principals/:id/key-reset/complete': 'Complete a key reset with the new keys',
-  'POST /api/account/merge/email': 'Start merging another account into this one, proven by its email address',
-  'POST /api/account/merge/passkey': 'Start merging another account into this one, proven by its passkey',
-  'GET /api/account/merge/:id': 'What merging the proven account would move',
-  'POST /api/account/merge/:id': 'Merge the proven account into this one',
 
   'GET /api/principals/:id/resources':
     'List the resources a principal holds; narrow with kind, with query, a part of the name, and with holding=connection for the items that hold connections',

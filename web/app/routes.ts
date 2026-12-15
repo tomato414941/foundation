@@ -6,7 +6,6 @@ export default [
   route('privacy', 'routes/privacy.tsx'),
   route('keys', 'routes/keys.tsx'),
   route('account', 'routes/account.tsx'),
-  route('account/merge/:id', 'routes/merge.tsx'),
   route('requests', 'routes/requests.tsx'),
   route('requests/:id', 'routes/request.tsx'),
   route('operations/:id', 'routes/operation.tsx'),

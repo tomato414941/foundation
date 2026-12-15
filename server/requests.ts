@@ -97,8 +97,7 @@ export class Requests {
     const open = row.code_hash && !row.to_id && row.state === 'pending';
     if (!open && (!actor || actor.id !== row.from_id && actor.id !== row.answered_by && !(await this.canAnswer(actor, row)) &&
       !(row.to_id && await this.authorization.holds(actor.id, principal(row.to_id), 'stands')) &&
-      !(row.owner_id && await this.authorization.holds(actor.id, principal(row.owner_id), 'read')) &&
-      !(await this.db.one('SELECT 1 FROM principals WHERE id=$1 AND retired_at IS NOT NULL AND merged_into=$2', [row.from_id, actor.id]))))
+      !(row.owner_id && await this.authorization.holds(actor.id, principal(row.owner_id), 'read'))))
       fail(403, 'forbidden', 'This request belongs to other principals.');
     return this.view(row, actor);
   }
@@ -106,10 +105,10 @@ export class Requests {
   async list(actor: Actor, limit = 100, after?: string) {
     await this.authorization.active(actor);
     const ids = await this.authorization.find(actor.id, 'principal', 'stands');
-    const rows = await this.db.all<RequestRow>(`SELECT r.* FROM requests r LEFT JOIN principals p ON p.id=r.from_id
-      WHERE (r.from_id=$1 OR r.to_id=ANY($2::uuid[]) OR r.answered_by=$1 OR p.merged_into=$1)
-      AND ($3::uuid IS NULL OR (r.created_at,r.id)<(SELECT created_at,id FROM requests WHERE id=$3))
-      ORDER BY r.created_at DESC,r.id DESC LIMIT $4`, [actor.id, ids, after ?? null, limit + 1]);
+    const rows = await this.db.all<RequestRow>(`SELECT * FROM requests
+      WHERE (from_id=$1 OR to_id=ANY($2::uuid[]) OR answered_by=$1)
+      AND ($3::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM requests WHERE id=$3))
+      ORDER BY created_at DESC,id DESC LIMIT $4`, [actor.id, ids, after ?? null, limit + 1]);
     const items = await Promise.all(rows.slice(0, limit).map(async row => this.view(await this.expire(row), actor)));
     return { items, next: rows.length > limit ? rows[limit - 1]!.id : null };
   }

@@ -240,7 +240,6 @@ export async function buildApp(context: Context) {
           200: z.object({
             returnTo: z.string(),
             attached: z.boolean(),
-            mergeProof: C.Id.optional(),
             registrationProof: C.Id.optional(),
             email: z.email().optional(),
           }),
@@ -254,7 +253,6 @@ export async function buildApp(context: Context) {
       return {
         returnTo: result.returnTo,
         attached: 'attached' in result,
-        ...('mergeProof' in result ? { mergeProof: result.mergeProof } : {}),
         ...('registrationProof' in result
           ? { registrationProof: result.registrationProof, email: result.email }
           : {}),

@@ -87,7 +87,7 @@ export class Operations {
     if (row.owner_id && await this.authorization.holds(actor.id, principal(row.owner_id), 'read')) return true;
     if (row.request_id && await this.db.one('SELECT 1 FROM requests WHERE id=$1 AND (from_id=$2 OR to_id=$2 OR answered_by=$2)',
       [row.request_id, actor.id])) return true;
-    return !!await this.db.one('SELECT 1 FROM principals WHERE id=$1 AND retired_at IS NOT NULL AND merged_into=$2', [row.actor_id, actor.id]);
+    return false;
   }
   async get(actor: Actor, id: string) {
     await this.authorization.active(actor);
@@ -100,11 +100,11 @@ export class Operations {
     await this.authorization.active(actor);
     const limit = options.limit ?? 100, represented = await this.authorization.find(actor.id, 'principal', 'stands');
     if (options.ownerId) await this.authorization.requirePrincipal(actor, options.ownerId, 'read');
-    const rows = await this.db.all<OperationRow>(`SELECT o.* FROM operations o LEFT JOIN principals p ON p.id=o.actor_id
-      WHERE ($4::uuid IS NULL AND (o.actor_id=$1 OR o.owner_id=ANY($2::uuid[]) OR p.merged_into=$1) OR o.owner_id=$4)
-      AND ($5::uuid IS NULL OR o.request_id=$5)
-      AND ($3::uuid IS NULL OR (o.created_at,o.id)<(SELECT created_at,id FROM operations WHERE id=$3))
-      ORDER BY o.created_at DESC,o.id DESC LIMIT $6`,
+    const rows = await this.db.all<OperationRow>(`SELECT * FROM operations
+      WHERE ($4::uuid IS NULL AND (actor_id=$1 OR owner_id=ANY($2::uuid[])) OR owner_id=$4)
+      AND ($5::uuid IS NULL OR request_id=$5)
+      AND ($3::uuid IS NULL OR (created_at,id)<(SELECT created_at,id FROM operations WHERE id=$3))
+      ORDER BY created_at DESC,id DESC LIMIT $6`,
     [actor.id, represented, options.after ?? null, options.ownerId ?? null, options.requestId ?? null, limit + 1]);
     const items = await Promise.all(rows.slice(0, limit).map(async row => {
       const current = await this.recover(row);

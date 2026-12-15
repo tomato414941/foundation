@@ -514,22 +514,12 @@ const words: Record<string, [string, string]> = {
     '{{count}}件の値は、このブラウザの鍵では開けないため、暗号化したまま入れました。',
     '{{count}} values cannot be opened with this browser’s key and stay encrypted in the file.',
   ],
-  merge: ['アカウントを統合', 'Merge accounts'],
-  mergeHelp: [
-    '統合する別のアカウントで認証してください。データを現在のアカウントへ移します。',
-    'Authenticate with the other account to move its data into your current account.',
-  ],
-  mergeReview: ['統合するデータを確認', 'Review data to merge'],
-  mergeConfirm: ['このアカウントへ統合', 'Merge into this account'],
-  mergeFrom: ['統合元', 'Merge from'],
-  mergeCount: ['{{count}}件の項目を移します。', 'Move {{count}} items.'],
   deletePrincipal: ['プリンシパルを削除', 'Delete principal'],
   deleteAccount: ['アカウントを削除', 'Delete account'],
   rename: ['名前を変更', 'Rename'],
   renameCredential: ['サインイン方法の名前を変更', 'Rename sign-in method'],
   renameCredentialHelp: ['どの端末や用途のものか分かる名前にします。', 'Use a name that tells which device or use it is for.'],
   accountSettings: ['アカウントの設定', 'Account settings'],
-  mergeByEmail: ['メールアドレスで統合', 'Merge with an email address'],
   deletePrincipalHelp: ['プリンシパルと、プリンシパルが持つデータをすべて削除します。', 'Delete the principal and everything it holds.'],
   integrationsHelp: [
     'このプリンシパルが送った依頼に対応した人を、完了後や期限切れ・取り下げ後に戻す先です。',
@@ -752,19 +742,9 @@ const errors: Array<[string[], string, string]> = [
     'Disconnect services before continuing.',
   ],
   [
-    ['relation_cycle', 'related_accounts', 'already_owned', 'invalid_relation'],
+    ['relation_cycle', 'already_owned', 'invalid_relation'],
     '循環する関係は作成できません。別のプリンシパルを選んでください。',
     'Relationships cannot form a cycle. Choose a different principal.',
-  ],
-  [
-    ['same_account'],
-    '別のアカウントのサインイン方法を選んでください。',
-    'Choose a sign-in method for the other account.',
-  ],
-  [
-    ['managed_accounts'],
-    '所有者やメンバーが設定されているアカウントは統合できません。',
-    'Accounts with owners or members cannot be merged.',
   ],
   [
     ['body_limit', 'content_limit'],
@@ -800,11 +780,6 @@ const errors: Array<[string[], string, string]> = [
     ['passkey_changed'],
     '別の認証操作が完了しました。もう一度お試しください。',
     'Another authentication completed. Please try again.',
-  ],
-  [
-    ['account_not_found'],
-    'このメールアドレスのアカウントが見つかりません。',
-    'No account was found for this email address.',
   ],
   [
     ['operation_unavailable'],

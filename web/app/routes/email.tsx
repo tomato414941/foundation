@@ -74,7 +74,6 @@ export default function Email() {
               task.run(async () => {
                 const result = await api<{
                   returnTo: string;
-                  mergeProof?: string;
                   registrationProof?: string;
                   email?: string;
                 }>('/auth/email/verify', {
@@ -85,11 +84,7 @@ export default function Email() {
                   setRegistration({ proof: result.registrationProof, email: result.email });
                   return;
                 }
-                window.location.assign(
-                  result.mergeProof
-                    ? '/account/merge/' + result.mergeProof
-                    : safeReturn(result.returnTo),
-                );
+                window.location.assign(safeReturn(result.returnTo));
               })
             }
             variant="default"

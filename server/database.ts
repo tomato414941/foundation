@@ -24,7 +24,7 @@ const Migrations: Migration[] = [['012-ssh-records'], ['013-no-key-rotations'], 
   ['016-no-request-links'], ['017-ssh-connections'], ['018-single-request-operation', migrateRequests], ['019-items', migrateItems],
   ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
   ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart], ['025-content-segments'],
-  ['026-item-kinds', migrateItemKinds]];
+  ['026-item-kinds', migrateItemKinds], ['027-no-account-merge']];
 const RequiredMigrations = [SchemaMigration, ...Migrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;
