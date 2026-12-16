@@ -300,7 +300,8 @@ test('移行でサーバーが読める形で置いていたファイルを、�
   const large = Buffer.alloc(1_500_000, 7);
   await f.keep(owner.actor, owner.actor.id, 'memo.md', 'an item that has the name already');
   // The database as it was: files kept readable in the bucket, under the keys their resources name.
-  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('024-values-kept-apart','025-content-segments','026-item-kinds');
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name IN ('024-values-kept-apart','025-content-segments','026-item-kinds','029-principal-roles');
+    ALTER TABLE relations DROP CONSTRAINT relations_role_check;
     DROP TABLE value_content_segments; DROP TABLE value_contents; DROP FUNCTION release_content;
     ALTER TABLE resources ADD COLUMN private_data text;
     ALTER TABLE resources DROP CONSTRAINT resources_kind_check;
@@ -561,4 +562,36 @@ test('移行でカスタムサービス・接続方法が残っていれば止�
       { code: '23514' },
     );
   }
+});
+
+test('029 は対象に合わない関係があると移行を止め、移行後も対象ごとに関係を制限する', async t => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.person(), subject = await f.person('Subject');
+  const file = await f.keep(owner.actor, owner.actor.id, 'Note', 'value');
+  const applied = async () => !!await f.db.one("SELECT 1 FROM schema_migrations WHERE name='029-principal-roles'");
+  const insert = (role: string, principal: string | null, resource: string | null) =>
+    f.db.pool.query('INSERT INTO relations(subject_id,relation,principal_id,resource_id) VALUES($1,$2,$3,$4)',
+      [subject.actor.id, role, principal, resource]);
+  const invalid = { code: '23514', constraint: 'relations_role_check' };
+  await assert.rejects(insert('reader', owner.actor.id, null), invalid);
+  await assert.rejects(insert('member', null, file.id), invalid);
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='029-principal-roles';
+    ALTER TABLE relations DROP CONSTRAINT relations_role_check`);
+  await insert('member', owner.actor.id, null);
+  await insert('reader', null, file.id);
+  await insert('reader', owner.actor.id, null);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /roles invalid for their targets/);
+  assert.equal(await applied(), false);
+  assert.equal((await f.db.pool.query("DELETE FROM relations WHERE principal_id IS NOT NULL AND relation='reader'")).rowCount, 1);
+  await insert('member', null, file.id);
+  await assert.rejects(f.db.migrate(f.config, f.bucket), /roles invalid for their targets/);
+  assert.equal(await applied(), false);
+  assert.equal((await f.db.pool.query("DELETE FROM relations WHERE resource_id IS NOT NULL AND relation='member'")).rowCount, 1);
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  assert.equal(await applied(), true);
+  assert.equal((await f.db.pool.query('SELECT * FROM relations')).rowCount, 2);
+  await assert.rejects(insert('reader', owner.actor.id, null), invalid);
+  await assert.rejects(insert('member', null, file.id), invalid);
 });

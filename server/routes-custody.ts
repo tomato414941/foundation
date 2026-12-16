@@ -5,7 +5,7 @@ import { ConnectionSharing } from './connection-sharing.js';
 import type { Context } from './context.js';
 import * as C from '../shared/contracts.js';
 import * as P from '../shared/protocol.js';
-import { ConnectionShare, ConnectionSharePermission } from '../shared/connection-sharing.js';
+import { ConnectionShare } from '../shared/connection-sharing.js';
 import { segmentBytes, segmentOverhead } from '../shared/encryption.js';
 import { fail } from './errors.js';
 
@@ -50,7 +50,7 @@ export async function routesCustody(app: ApiApp, context: Context) {
   }, request => custody.read(actor(request), request.params.id));
   const sharing = new ConnectionSharing(custody), shareParams = C.IdParams.extend({ principalId: C.Id });
   app.get('/api/connections/:id/shares/:principalId/recipients', {
-    schema: { params: shareParams, querystring: z.object({ permission: ConnectionSharePermission }),
+    schema: { params: shareParams, querystring: z.object({ permission: C.ItemSharePermission }),
       response: { 200: P.KeySharingItem.nullable() } },
   }, request => sharing.recipients(actor(request), request.params.id, request.params.principalId, request.query.permission));
   app.put('/api/connections/:id/shares/:principalId', {

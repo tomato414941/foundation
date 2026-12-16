@@ -37,8 +37,7 @@ test('持ち主としてふるまえる者と一員だけがプリンシパル�
   assert.deepEqual(view.owner, { id: owner.actor.id, name: 'Owner' });
   assert.ok(view.permissions.includes('transfer') && view.permissions.includes('manage_credentials'));
   const asMember = await f.principals.view(member.actor, await f.principals.get(team.id));
-  assert.ok(asMember.permissions.includes('manage_credentials'));
-  assert.ok(!asMember.permissions.includes('transfer') && !asMember.permissions.includes('delete'));
+  assert.deepEqual(asMember.permissions, ['read', 'create', 'update', 'share', 'use', 'export']);
   const asAgent = await f.principals.view(ai.actor, await f.principals.get(team.id));
   assert.deepEqual(asAgent.permissions, ['read', 'use']);
   assert.ok(asAgent.createKinds.includes('item'));
@@ -48,17 +47,40 @@ test('持ち主としてふるまえる者と一員だけがプリンシパル�
   assert.equal(await f.authorization.holds(team.id, principal(team.id), 'delete'), true);
 });
 
-test('共有だけを渡された相手は、自分をメンバーや委任先にできず、持たない操作も渡せない', async (t) => {
+test('メンバーと委任先は本人のサインイン方法を管理できない', async t => {
   const f = await fixture();
   t.after(f.close);
-  const owner = await f.person('Owner'), helper = await f.person('Helper'), other = await f.person('Other');
-  await f.relations.draw(owner.actor, { subjectId: helper.actor.id, relation: 'sharer', objectId: owner.actor.id });
-  for (const relation of ['member', 'delegate', 'reader'])
-    await assert.rejects(f.relations.draw(helper.actor, { subjectId: helper.actor.id, relation, objectId: owner.actor.id }),
-      { code: 'forbidden' });
-  await f.relations.draw(helper.actor, { subjectId: other.actor.id, relation: 'sharer', objectId: owner.actor.id });
-  assert.equal(await f.authorization.holds(other.actor.id, principal(owner.actor.id), 'share'), true);
-  assert.equal(await f.authorization.holds(other.actor.id, principal(owner.actor.id), 'stands'), false);
+  const { devices } = await createContext(f.config, { db: f.db, mailer: f.mailer });
+  const person = await f.person(), id = person.actor.id;
+  const device = await devices.begin('Laptop', person.keys.publicKey);
+  const forbidden = { code: 'forbidden' };
+  for (const relation of ['member', 'delegate']) {
+    const { actor } = await f.person(relation);
+    await f.relations.draw(person.actor, { subjectId: actor.id, relation, objectId: id });
+    await assert.rejects(f.authentication.issue(actor, id, { name: 'Key', expiresAt: null }), forbidden);
+    await assert.rejects(f.authentication.credentials(actor, id), forbidden);
+    await assert.rejects(f.authentication.removeCredential(actor, id, person.actor.credentialId!), forbidden);
+    await assert.rejects(f.authentication.beginEmail('test@example.com', 'browser', '/', 'en', actor, id), forbidden);
+    await assert.rejects(f.authentication.passkeyOptions('browser', { intent: 'register', principalId: id }, actor), forbidden);
+    await assert.rejects(devices.approve(actor, device.id, device.code, id), forbidden);
+    await assert.rejects(f.keyResets.request(actor, id), forbidden);
+  }
+});
+
+test('本人、所有者、所有者のメンバーは本人のAPIキーを発行できる', async t => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.person('Owner'), member = await f.person('Member');
+  const team = await f.principals.create('Team', null, owner.actor.id);
+  await f.relations.draw(owner.actor, { subjectId: member.actor.id, relation: 'member', objectId: owner.actor.id });
+  const first = await f.authentication.issue(owner.actor, team.id, { name: 'Initial key', expiresAt: null });
+  const self = await f.authentication.authenticate(first.token);
+  assert.equal(self?.id, team.id);
+  for (const actor of [member.actor, self!]) {
+    const issued = await f.authentication.issue(actor, team.id, { name: 'Key', expiresAt: null });
+    assert.equal((await f.authentication.authenticate(issued.token))?.id, team.id);
+    await f.authentication.removeCredential(actor, team.id, issued.credential.id);
+  }
 });
 
 test('主体は自分に引かれた線を外せ、対象で共有できる人も外せる', async (t) => {
@@ -201,21 +223,22 @@ test('線の一覧を、関係の種類と対象の種類で絞り込む', async
   assert.equal(unknown.statusCode, 400);
 });
 
-test('共有を任されただけの人には、読めないものの所有者の線を見せず、読めるようになったものの線は見せる', async (t) => {
+test('メンバーは所属先が所有するものと共有されたものを一覧でき、委任先は一覧できない', async t => {
   const f = await fixture(), { app } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
-  const owner = await f.person('Owner'), helper = await f.person('Helper'), friend = await f.person('Friend');
-  await f.relations.draw(owner.actor, { subjectId: helper.actor.id, relation: 'sharer', objectId: owner.actor.id });
+  const owner = await f.person('Owner'), member = await f.person('Member'), friend = await f.person('Friend');
+  const delegate = await f.person('Delegate');
+  await f.relations.draw(owner.actor, { subjectId: member.actor.id, relation: 'member', objectId: owner.actor.id });
+  await f.relations.draw(owner.actor, { subjectId: delegate.actor.id, relation: 'delegate', objectId: owner.actor.id });
   const team = await f.principals.create('Team', null, owner.actor.id);
   const file = await f.keep(owner.actor, owner.actor.id, 'report.txt', 'value');
   const shared = await f.keep(friend.actor, friend.actor.id, 'shared.txt', 'value');
   await f.relations.draw(friend.actor, { subjectId: owner.actor.id, relation: 'reader', objectId: shared.id });
-  const objects = async (who: { token: string }) =>
-    (await listed(app, who, 'subject=' + owner.actor.id)).map((line: { objectId: string }) => line.objectId);
-  assert.deepEqual(await objects(owner), [team.id, file.id, shared.id]);
-  assert.deepEqual(await objects(helper), [shared.id]);
-  await f.relations.draw(owner.actor, { subjectId: helper.actor.id, relation: 'reader', objectId: file.id });
-  assert.deepEqual(await objects(helper), [file.id, shared.id]);
+  const query = 'subject=' + owner.actor.id;
+  assert.deepEqual((await listed(app, member, query)).map((line: { objectId: string }) => line.objectId),
+    [team.id, file.id, shared.id]);
+  const denied = await app.inject({ url: '/api/relations?' + query, headers: { authorization: 'Bearer ' + delegate.token } });
+  assert.equal(denied.statusCode, 403);
 });
 
 // The application over a fixture, and a way to call it as one of its people.

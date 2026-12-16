@@ -74,11 +74,15 @@ CREATE TRIGGER resources_owned_at BEFORE INSERT OR UPDATE OF owner_id ON resourc
   FOR EACH ROW EXECUTE FUNCTION stamp_owned_at();
 CREATE TABLE relations (
   subject_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
-  relation text NOT NULL CHECK (relation ~ '^[a-z][a-z_]*[a-z]$'),
+  relation text NOT NULL,
   principal_id uuid REFERENCES principals(id) ON DELETE CASCADE,
   resource_id uuid REFERENCES resources(id) ON DELETE CASCADE,
   created_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((principal_id IS NULL) <> (resource_id IS NULL)),
+  CONSTRAINT relations_role_check CHECK (
+    (principal_id IS NULL OR relation IN ('member', 'delegate')) AND
+    (resource_id IS NULL OR relation IN ('reader', 'revealer', 'editor'))
+  ),
   CHECK (subject_id <> principal_id)
 );
 CREATE UNIQUE INDEX relations_on_principal ON relations(principal_id, relation, subject_id) WHERE principal_id IS NOT NULL;

@@ -13,11 +13,7 @@ import { useWorkspace } from './workspace';
 import { requireKeys, resealNow } from '../keys';
 import { ResealingNotice } from '../resealing-notice';
 
-// The lines between principals that make up how they stand to one another; a single permission given on its own is
-// managed where the principal is shared.
 const relationships = ['delegate', 'member'];
-// Lines that let someone open what the principal holds: once one is drawn, this browser seals its items for them.
-const sealing = ['delegate', 'member'];
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
   const search = new URL(request.url).searchParams;
   const page = (side: 'object' | 'subject', after: string | null) =>
@@ -59,7 +55,7 @@ export async function clientAction({ params, request }: Route.ClientActionArgs) 
     const changed = await api('/relations', { method: remove ? 'DELETE' : 'POST', body: { subjectId, relation, objectId } }, Changed);
     if ('id' in changed) return redirect('/requests/' + changed.id);
     const signedIn = (await session()).principal;
-    if (!sealing.includes(relation) || !signedIn) return { ok: true };
+    if (!signedIn) return { ok: true };
     // The line is drawn. Sealing its items for the one let in needs the private key, which a passkey may first have to
     // open. Items it cannot seal now stay listed here, to seal from a device that holds the key.
     try { await requireKeys(signedIn.id); }

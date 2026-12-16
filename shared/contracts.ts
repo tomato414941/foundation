@@ -28,20 +28,13 @@ export const Action = z.enum([
   'export',
 ]);
 export type ActionName = z.infer<typeof Action>;
-// The role that gives an action on its own, read "subject is the role of object". Which roles a type has is the
-// authorization schema's.
+export const ItemSharePermission = Action.extract(['read', 'reveal', 'update']);
+export type ItemShareAction = z.infer<typeof ItemSharePermission>;
 export const RoleOf = {
   read: 'reader',
-  create: 'creator',
-  update: 'editor',
-  delete: 'deleter',
-  share: 'sharer',
-  transfer: 'transferrer',
   reveal: 'revealer',
-  use: 'user',
-  manage_credentials: 'credential_manager',
-  export: 'exporter',
-} as const satisfies Record<ActionName, string>;
+  update: 'editor',
+} as const satisfies Record<ItemShareAction, string>;
 export const ResourceKind = z.enum(['item']);
 export type ResourceKindName = z.infer<typeof ResourceKind>;
 export const PublicKey = z

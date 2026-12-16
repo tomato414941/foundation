@@ -48,14 +48,14 @@ test('所有範囲の一覧でも接続ごとの読み取り権限を確認す�
   const f = await fixture(), context = await createContext(f.config, { db: f.db, mailer: f.mailer }),
     app = await buildApp(context);
   t.after(async () => { await app.close(); await f.close(); });
-  const owner = await f.person('Owner'), reader = await f.person('Principal reader'), stranger = await f.person('Stranger'),
+  const owner = await f.person('Owner'), delegate = await f.person('Delegate'), stranger = await f.person('Stranger'),
     child = await f.principals.create('Owned AI', null, owner.actor.id);
   await f.resources.insert(child.id, 'item', 'AI connection', { kind: 'connection', values: [{ name: 'connection', hidden: true, bytes: 0 }],
     connection: { kind: 'managed', methodId: 'shopify:client_credentials', methodKind: 'oauth', account: 'Nipponika',
       scopes: [], outputs: ['SHOPIFY_ACCESS_TOKEN'], state: 'ready', appId: null } });
-  await f.relations.draw(owner.actor, { subjectId: reader.actor.id, relation: 'reader', objectId: owner.actor.id });
+  await f.relations.draw(owner.actor, { subjectId: delegate.actor.id, relation: 'delegate', objectId: owner.actor.id });
   const url = `/api/principals/${owner.actor.id}/resources?holding=connection&includeOwned=true`;
-  const readable = await app.inject({ url, headers: { authorization: 'Bearer ' + reader.token } });
+  const readable = await app.inject({ url, headers: { authorization: 'Bearer ' + delegate.token } });
   assert.equal(readable.statusCode, 200, readable.body);
   assert.deepEqual(readable.json().items, []);
   const forbidden = await app.inject({ url, headers: { authorization: 'Bearer ' + stranger.token } });

@@ -6,9 +6,8 @@ import { useEffect, useState } from 'react';
 import { Form, useActionData, useFetcher, useLoaderData } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Action, Ok, Principal, Relation, Resource, RoleOf, connectionOf, holdsConnection, listOf } from '../../shared/contracts';
-import type { ActionName, ConnectionView } from '../../shared/contracts';
-import { ConnectionSharePermission } from '../../shared/connection-sharing';
+import { ItemSharePermission, Ok, Relation, Resource, RoleOf, holdsConnection, listOf } from '../../shared/contracts';
+import type { ItemShareAction, ConnectionView } from '../../shared/contracts';
 import { KeySharingItem } from '../../shared/protocol';
 import { actionResult, api, ApiFailure, formText, session } from './api';
 import { custodyClient } from './custody';
@@ -17,9 +16,8 @@ import { ErrorNotice, Notice, Page, Panel, SaveBar } from './components';
 import { resourcePath } from './navigation';
 import { useWorkspace } from './routes/workspace';
 
-type Grant = { principalId: string; principalName: string; actions: ActionName[] };
-// The actions a role gives, read back from its name: a reader may read, a user may use.
-const actionOf = new Map<string, ActionName>(Object.entries(RoleOf).map(([action, role]) => [role, action as ActionName]));
+type Grant = { principalId: string; principalName: string; actions: ItemShareAction[] };
+const actionOf = new Map<string, ItemShareAction>(ItemSharePermission.options.map(action => [RoleOf[action], action]));
 // Who was given which actions here, one entry for each subject, from the lines drawn onto the target.
 async function given(id: string, signal?: AbortSignal) {
   const lines = await api('/relations?' + new URLSearchParams({ object: id, limit: '200' }), { signal }, listOf(Relation));
@@ -34,25 +32,22 @@ async function given(id: string, signal?: AbortSignal) {
   return [...bySubject.values()];
 }
 export async function shareLoader({ params, request }: LoaderFunctionArgs) {
-  const id = params.id ?? params.owner!;
+  const id = params.id!;
   const [target, grants] = await Promise.all([
-    params.id
-      ? api('/resources/' + id, { signal: request.signal }, Resource)
-      : api('/principals/' + id, { signal: request.signal }, Principal),
+    api('/resources/' + id, { signal: request.signal }, Resource),
     given(id, request.signal),
   ]);
-  const protectedItem = 'kind' in target && target.kind === 'item';
-  return { target, grants, protectedItem };
+  return { target, grants };
 }
 export async function shareAction({ params, request }: ActionFunctionArgs) {
   return actionResult(async () => {
     const form = await request.formData();
-    const objectId = params.id ?? params.owner!;
+    const objectId = params.id!;
     const id = formText(form, 'principalId');
     const remove = formText(form, 'intent') === 'remove';
-    const item = params.id ? await api('/resources/' + params.id, {}, Resource) : null;
-    if (item && connectionOf(item)) {
-      const permission = remove ? null : ConnectionSharePermission.parse(formText(form, 'actions'));
+    const item = await api('/resources/' + objectId, {}, Resource);
+    if (holdsConnection(item)) {
+      const permission = remove ? null : ItemSharePermission.parse(formText(form, 'actions'));
       const path = '/connections/' + item.id + '/shares/' + encodeURIComponent(id);
       const plan = permission === 'reveal' || permission === 'update'
         ? await api(path + '/recipients?permission=' + permission, {}, KeySharingItem.nullable()) : null;
@@ -64,29 +59,28 @@ export async function shareAction({ params, request }: ActionFunctionArgs) {
       await api(path, { method: 'PUT', body: { permission, protection } }, Ok);
       return { ok: true, removed: remove };
     }
-    const actions = remove ? [] : form.getAll('actions').map((value) => Action.parse(value));
+    const actions = remove ? [] : form.getAll('actions').map((value) => ItemSharePermission.parse(value));
     if (!remove && !actions.length) throw new ApiFailure('invalid_input');
     // Opening what a key protects means it is sealed for the one let in, which this browser does right after.
-    const sealed = item?.kind === 'item';
     const signedIn = (await session()).principal?.id;
-    if (sealed && signedIn) await requireKeys(signedIn);
+    if (signedIn) await requireKeys(signedIn);
     // Each action is its own line: draw the ones now chosen, erase the ones no longer.
     const before = (await given(objectId)).find((entry) => entry.principalId === id)?.actions ?? [];
-    const line = (action: ActionName) => ({ subjectId: id, relation: RoleOf[action], objectId });
+    const line = (action: ItemShareAction) => ({ subjectId: id, relation: RoleOf[action], objectId });
     try {
       for (const action of actions.filter((action) => !before.includes(action)))
         await api('/relations', { method: 'POST', body: line(action) });
       for (const action of before.filter((action) => !actions.includes(action)))
         await api('/relations', { method: 'DELETE', body: line(action) });
     } finally {
-      if (sealed && signedIn) await resealNow(signedIn);
+      if (signedIn) await resealNow(signedIn);
     }
     return { ok: true, removed: remove };
   });
 }
 export default function Sharing() {
   const { target, grants } = useLoaderData<typeof shareLoader>();
-  return 'kind' in target && holdsConnection(target)
+  return holdsConnection(target)
     ? <ConnectionSharing key={target.id} item={target} grants={grants} />
     : <ResourceSharing />;
 }
@@ -96,14 +90,13 @@ const connectionPermissions = [
   { action: 'reveal', label: 'connectionShareUse' },
   { action: 'update', label: 'connectionShareEdit' },
 ] as const;
-type ConnectionPermission = (typeof connectionPermissions)[number]['action'];
 
 function ConnectionSharing({ item, grants }: { item: ConnectionView; grants: Grant[] }) {
   const { t } = useTranslation();
   const { session } = useWorkspace();
   const fetcher = useFetcher<typeof shareAction>();
   const [editor, setEditor] = useState<Grant | 'new' | null>(null);
-  const [permission, setPermission] = useState<ConnectionPermission>('read');
+  const [permission, setPermission] = useState<ItemShareAction>('read');
   const busy = fetcher.state !== 'idle';
   const result = fetcher.data;
   const saved = !busy && result && 'ok' in result;
@@ -130,7 +123,7 @@ function ConnectionSharing({ item, grants }: { item: ConnectionView; grants: Gra
       <input type="hidden" name="principalId" value={existing.principalId} />
     </div> : <PrincipalField name="principalId" label={t('shareRecipient')} idLabel={t('recipient')} principals={principals} />}
     <SelectField name="actions" label={t('permissions')} value={permission}
-      onValueChange={value => setPermission(value as ConnectionPermission)}
+      onValueChange={value => setPermission(value as ItemShareAction)}
       hint={permission === 'read' ? undefined : t('connectionShareCredentialHelp')}>
       {permissions.map(entry => <SelectItem key={entry.action} value={entry.action}>{t(entry.label)}</SelectItem>)}
     </SelectField>
@@ -172,9 +165,7 @@ function ResourceSharing() {
   const data = useLoaderData<typeof shareLoader>();
   const result = useActionData<typeof shareAction>();
   const [id, setId] = useState('');
-  const [actions, setActions] = useState<ActionName[]>(['read']);
-  const back =
-    'kind' in data.target ? resourcePath(data.target) : '/p/' + data.target.id + '/settings/general';
+  const [actions, setActions] = useState<ItemShareAction[]>(['read']);
   return (
     <Page title={t('share') + ' — ' + data.target.name} narrow>
       <ErrorNotice error={result && 'error' in result ? result.error : null} />
@@ -224,8 +215,8 @@ function ResourceSharing() {
           />
           <Panel title={t('permissions')}>
             <div className="grid gap-3">
-              {data.target.permissions
-                .filter((action) => data.protectedItem ? ['read', 'reveal', 'update'].includes(action) : 'kind' in data.target || !['delete', 'transfer', 'use'].includes(action))
+              {ItemSharePermission.options
+                .filter((action) => data.target.permissions.includes(action))
                 .map((action) => (
                   <CheckboxField
                     name="actions"
@@ -244,8 +235,8 @@ function ResourceSharing() {
                 ))}
             </div>
           </Panel>
-          {data.protectedItem && actions.includes('update') && <p className="text-sm leading-relaxed text-muted-foreground">{t('editorDisclosure')}</p>}
-          <SaveBar back={back} label="grant" />
+          {actions.includes('update') && <p className="text-sm leading-relaxed text-muted-foreground">{t('editorDisclosure')}</p>}
+          <SaveBar back={resourcePath(data.target)} label="grant" />
         </div>
       </Form>
     </Page>

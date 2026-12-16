@@ -1,8 +1,7 @@
 import type { z } from 'zod';
-import { RoleOf } from '../shared/contracts.js';
+import { type ItemShareAction, RoleOf } from '../shared/contracts.js';
 import { sealedFor } from '../shared/custody.js';
 import { canonical } from '../shared/digest.js';
-import { ConnectionSharePermission } from '../shared/connection-sharing.js';
 import type { ConnectionShare } from '../shared/connection-sharing.js';
 import type { Actor, Change } from './authorization.js';
 import { principal } from './authorization.js';
@@ -12,8 +11,7 @@ import { fail } from './errors.js';
 import { managedConnectionOf, serviceMethod } from './resources.js';
 import type { ResourceRow } from './resources.js';
 
-type Permission = z.infer<typeof ConnectionSharePermission>;
-const shareRoles = ConnectionSharePermission.options.map(permission => RoleOf[permission]);
+const shareRoles = Object.values(RoleOf);
 
 export class ConnectionSharing {
   constructor(readonly custody: Custody) {}
@@ -49,7 +47,7 @@ export class ConnectionSharing {
     return { item: { id: row.id, name: row.name, version: row.version, recipients }, metadata: previous.metadata };
   }
 
-  private async plan(actor: Actor, id: string, subjectId: string, permission: Permission | null, connection: Queryable) {
+  private async plan(actor: Actor, id: string, subjectId: string, permission: ItemShareAction | null, connection: Queryable) {
     const { resources, relations } = this.custody;
     const row = await resources.get(id, connection);
     await resources.authorization.requireResource(actor, row, 'share', connection);
@@ -67,7 +65,7 @@ export class ConnectionSharing {
     return { row, add, remove, protection };
   }
 
-  async recipients(actor: Actor, id: string, subjectId: string, permission: Permission) {
+  async recipients(actor: Actor, id: string, subjectId: string, permission: ItemShareAction) {
     return (await this.plan(actor, id, subjectId, permission, this.custody.resources.db.pool)).protection?.item ?? null;
   }
 

@@ -20,7 +20,6 @@ export default [
     route('principals/new', 'routes/principal-new.tsx'),
     route('settings/:tab', 'routes/settings.tsx'),
     route('settings/:tab/new', 'routes/credential-new.tsx'),
-    route('settings/general/share', 'routes/principal-share.tsx'),
     route('operations', 'routes/operations.tsx'),
     route(':section', 'routes/resource-list.tsx'),
     route(':section/new', 'routes/resource-form.tsx'),

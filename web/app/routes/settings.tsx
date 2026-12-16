@@ -5,7 +5,6 @@ import { InputField } from '../form-fields';
 import { Notice } from '../components';
 import {
   Form,
-  Link,
   redirect,
   useActionData,
   useLoaderData,
@@ -148,13 +147,6 @@ export default function SettingsPage() {
                   {data.principal.id}
                   <Copy value={data.principal.id} />
                 </Detail>
-                {can('share') && (
-                  <div>
-                    <Button variant="outline" asChild>
-                      <Link to={prefix + 'general/share'}>{t('share')}</Link>
-                    </Button>
-                  </div>
-                )}
               </Panel>
               {(can('export') || transfer || can('delete')) && (
                 <Panel title={t('rarelyUsed')}>

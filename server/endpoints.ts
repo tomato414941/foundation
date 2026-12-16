@@ -22,7 +22,7 @@ const summaries: Record<string, string> = {
   'POST /api/auth/devices/:id/approve': 'Approve a machine sign-in, with the code the machine shows',
   'POST /api/auth/devices/:id/complete': 'Hand the approved machine its keys, sealed for it',
 
-  'GET /api/principals': 'List the principals you may read: yourself, those you act for, and those you were let read',
+  'GET /api/principals': 'List yourself and the principals you act as or serve as a delegate for',
   'GET /api/principals/:id': 'Show a principal',
   'PATCH /api/principals/:id': 'Rename a principal',
   'DELETE /api/principals/:id': 'Remove a principal',

@@ -14,25 +14,18 @@ definition principal {
   // Uses what this principal holds without deciding for it. What a key protects is sealed for it as well, so it
   // opens what it uses.
   relation delegate: principal
-  // One action each, given on its own.
-  relation reader: principal
-  relation creator: principal
-  relation editor: principal
-  relation sharer: principal
-  relation credential_manager: principal
-  relation exporter: principal
 
   // Acts as this principal: itself, whoever acts as its owner, and whoever acts as one of its members.
   permission stands = self + owner->stands + member->stands
   // Uses what it holds: whoever acts as it, and its delegates. What a key protects is sealed for each of them.
   permission use = stands + delegate->stands
 
-  permission read = use + reader->stands
-  permission create = stands + creator->stands
-  permission update = stands + editor->stands
-  permission share = stands + sharer->stands
-  permission manage_credentials = stands + credential_manager->stands
-  permission export = stands + exporter->stands
+  permission read = use
+  permission create = stands
+  permission update = stands
+  permission share = stands
+  permission manage_credentials = self + owner->stands
+  permission export = stands
   // A principal ends itself or is ended by its owner, and only its owner passes it on.
   permission delete = self + owner->stands
   permission transfer = owner->stands

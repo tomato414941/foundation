@@ -77,7 +77,7 @@ export class Principals {
       });
     });
   }
-  // Every principal the actor may read: itself, those it acts as or for, and those it was let read.
+  // The actor can read every principal whose items it may use.
   async accessible(actor: Actor) {
     const rows = await this.db.all<PrincipalRow>(
       'SELECT * FROM principals WHERE id=ANY($1::uuid[]) ORDER BY created_at,id',

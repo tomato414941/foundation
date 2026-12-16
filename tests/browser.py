@@ -1210,7 +1210,7 @@ class BrowserTests(unittest.TestCase):
         owner, principal = self.passkey_account("Connection owner")
         reader, recipient = self.passkey_account("Connection recipient")
         relation = reader.request.post(ORIGIN + "/api/relations", headers={"origin": ORIGIN}, data={
-            "subjectId": principal["id"], "relation": "reader", "objectId": recipient["id"]})
+            "subjectId": principal["id"], "relation": "delegate", "objectId": recipient["id"]})
         self.assertTrue(relation.ok, relation.text())
         owner.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&service=cloudrift")
         owner.get_by_label("APIキー", exact=True).fill("shared-connection-test-key")
