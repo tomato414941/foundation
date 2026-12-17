@@ -4,23 +4,19 @@ import { actor } from './app.js';
 import type { Context } from './context.js';
 import { fail } from './errors.js';
 import * as C from '../shared/contracts.js';
-import { Continuation, Invocation, OperationInput, OperationKind, OperationPerform, OperationView, RequestView } from '../shared/operations.js';
+import { Continuation, Invocation, OperationInput, OperationKind, OperationPerform, OperationView } from '../shared/operations.js';
 import { ContinuationEnvelope, continuationContext } from '../shared/operation-continuations.js';
 import { base64url, encode } from '../shared/encryption.js';
 
 export async function routesOperations(app: ApiApp, context: Context) {
   const { definitions, operations } = context;
-  const madeOrAsked = z.union([OperationView, RequestView]);
   for (const endpoint of definitions.endpoints) {
-    app.route({ method: endpoint.method, url: endpoint.path, schema: { ...endpoint.schema, response: Object.assign({} as Record<number, z.ZodType>,
-      endpoint.schema.response, { 202: RequestView }) },
+    app.route({ method: endpoint.method, url: endpoint.path, schema: endpoint.schema,
       ...(endpoint.bodyLimit ? { bodyLimit: endpoint.bodyLimit } : {}),
       handler: async (request, reply) => {
         const who = actor(request), input = C.JsonObject.parse(endpoint.input(
           request.params as Record<string, string>, request.body, request.query));
         const made = await operations.perform(who, { name: endpoint.name, input });
-        // A change that needs another principal's agreement waits for it as a request.
-        if (!('name' in made)) return reply.code(202).send(made);
         const result = made.result;
         const status = typeof endpoint.status === 'function' ? endpoint.status(result ?? null) : endpoint.status ?? 200;
         return reply.code(status).send(endpoint.output ? endpoint.output(result ?? null) : result);
@@ -43,10 +39,10 @@ export async function routesOperations(app: ApiApp, context: Context) {
     const reviewed = definition.review ? await definition.review(who, request.body.input) : request.body.input;
     return (await definitions.prepareFor(who, { name: request.body.name, input: reviewed })).invocation;
   });
-  app.post('/api/operations', { bodyLimit: 40 * 1024 * 1024, schema: { body: OperationInput, response: { 201: OperationView, 202: RequestView } } },
+  app.post('/api/operations', { bodyLimit: 40 * 1024 * 1024, schema: { body: OperationInput, response: { 201: OperationView } } },
     async (request, reply) => {
       const made = await operations.perform(actor(request), request.body);
-      return reply.code('name' in made ? 201 : 202).send(made);
+      return reply.code(201).send(made);
     });
   app.get('/api/operations', { schema: { querystring: C.PageQuery.extend({ request: C.Id.optional() }), response: { 200: C.listOf(OperationView) } } },
     request => operations.list(actor(request), { limit: request.query.limit, after: request.query.after, requestId: request.query.request }));
@@ -55,7 +51,7 @@ export async function routesOperations(app: ApiApp, context: Context) {
   app.get('/api/operations/:id', { schema: { params: C.IdParams, response: { 200: OperationView } } },
     request => operations.get(actor(request), request.params.id));
   app.post('/api/operations/:id/perform', { bodyLimit: 40 * 1024 * 1024, schema: { params: C.IdParams, body: OperationPerform,
-    response: { 200: madeOrAsked } } }, request => operations.continue(actor(request), request.params.id, request.body.proof));
+    response: { 200: OperationView } } }, request => operations.continue(actor(request), request.params.id, request.body.proof));
   app.patch('/api/operations/:id', { schema: { params: C.IdParams, body: z.object({ values: C.JsonObject }).strict(),
     response: { 200: OperationView } } }, request => operations.configure(actor(request), request.params.id, request.body.values));
   app.put('/api/operations/:id/continuation', { schema: { params: C.IdParams, body: z.object({ continuation: Continuation }).strict(),

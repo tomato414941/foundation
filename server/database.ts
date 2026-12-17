@@ -10,6 +10,7 @@ import { migrateNames } from './migrations/022-names.js';
 import { migrateEnteredValues } from './migrations/023-entered-values.js';
 import { migrateValuesKeptApart } from './migrations/024-values-kept-apart.js';
 import { migrateItemKinds } from './migrations/026-item-kinds.js';
+import { migrateTransfers } from './migrations/030-transfers.js';
 import { Authorization } from './authorization.js';
 import type { Bucket } from './contents.js';
 import type { PoolClient, QueryResultRow } from 'pg';
@@ -25,7 +26,7 @@ const Migrations: Migration[] = [['012-ssh-records'], ['013-no-key-rotations'], 
   ['020-upload-history', migrateUploadHistory], ['021-one-kind', migrateOneKind], ['022-names', migrateNames],
   ['023-entered-values', migrateEnteredValues], ['024-values-kept-apart', migrateValuesKeptApart], ['025-content-segments'],
   ['026-item-kinds', migrateItemKinds], ['027-no-account-merge'], ['028-no-custom-services-methods'],
-  ['029-principal-roles']];
+  ['029-principal-roles'], ['030-transfers', migrateTransfers]];
 const RequiredMigrations = [SchemaMigration, ...Migrations.map(([name]) => name)];
 export class Database {
   readonly pool: pg.Pool;

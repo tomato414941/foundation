@@ -15,7 +15,6 @@ import {
 import { cn } from 'cn';
 import { useTranslation } from 'react-i18next';
 import { errorCode } from './api';
-import type { Proposal } from '../../shared/contracts';
 import { Button } from './components/ui/button';
 import { Badge } from './components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card';
@@ -133,11 +132,6 @@ export function Empty({ search = false }: { search?: boolean }) {
   );
 }
 
-// What a proposed change does, in one sentence: who becomes the owner.
-export function ProposalText({ proposal }: { proposal: import('zod').z.infer<typeof Proposal> }) {
-  const { t } = useTranslation();
-  return t('transferLine', { item: proposal.item.name, to: proposal.to.name });
-}
 export function State({ value, label }: { value: string; label?: string }) {
   const { t } = useTranslation();
   return (
@@ -145,7 +139,7 @@ export function State({ value, label }: { value: string; label?: string }) {
       variant="outline"
       className={cn(
         'gap-1.5 font-normal',
-        ['ready', 'succeeded', 'approved'].includes(value) &&
+        ['ready', 'succeeded', 'approved', 'accepted', 'completed'].includes(value) &&
           'border-emerald-500/20 bg-emerald-500/5 text-emerald-300',
         ['failed', 'reconnect', 'reconnect_required'].includes(value) &&
           'border-amber-500/20 bg-amber-500/5 text-amber-300',

@@ -5,6 +5,7 @@ import { createContext } from '../server/context.js';
 import { buildApp } from '../server/app.js';
 import { principal } from '../server/authorization.js';
 import { decode } from '../shared/encryption.js';
+import { resealItem } from '../shared/custody.js';
 
 test('委任先は持ち主の物を使い、変え、名前を変えられるが共有はできず、一つだけ渡された操作はその物でだけできる', async (t) => {
   const f = await fixture();
@@ -249,49 +250,55 @@ async function served(f: Awaited<ReturnType<typeof fixture>>) {
   return { app, call };
 }
 
-test('持ち主を移すと、受け取る側でも作れる人ならその場で移り、そうでなければ受け取る側が承認したときに移る', async (t) => {
+test('持ち主を移すと、受け取る側でも作れる人ならその場で移り、そうでなければ移管手続きで移る', async (t) => {
   const f = await fixture(), { app, call } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), other = await f.person('Other');
   const team = await f.principals.create('Team', null, owner.actor.id), bot = await f.principals.create('Bot', null, owner.actor.id);
   const file = await f.keep(owner.actor, owner.actor.id, 'report.txt', 'value');
-  const forTeam = await sealItemValue('value', await f.custody.ownerRecipients(team.id), 2);
+  const forTeam = await resealItem((await f.custody.read(owner.actor, file.id)).content, owner.keys, await f.custody.ownerRecipients(team.id), 2);
   const moved = await call(owner, '/api/resources/' + file.id + '/transfer', { to: team.id, version: file.version, content: forTeam });
   assert.equal(moved.statusCode, 200, moved.body);
   assert.equal(moved.json().ownerId, team.id);
   assert.equal((await f.resources.get(file.id)).owner_id, team.id);
-  await assert.rejects(f.relations.transfer(other.actor, file.id, other.actor.id), { code: 'forbidden' });
-  const forOther = await sealItemValue('value', await f.custody.ownerRecipients(other.actor.id), 3);
-  const asked = await call(owner, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: moved.json().version, content: forOther });
-  assert.equal(asked.statusCode, 202, asked.body);
-  assert.deepEqual(asked.json().proposal, { kind: 'transfer', item: { id: file.id, name: 'report.txt' },
-    to: { id: other.actor.id, name: 'Other' } });
+  await assert.rejects(f.relations.transfer(other.actor, bot.id, other.actor.id), { code: 'forbidden' });
+  const forOther = await resealItem((await f.custody.read(owner.actor, file.id)).content, owner.keys, await f.custody.ownerRecipients(other.actor.id), 3);
+  const directDenied = await call(owner, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: moved.json().version, content: forOther });
+  assert.equal(directDenied.statusCode, 403, directDenied.body);
+  const proposed = await call(owner, '/api/transfers', { kind: 'item', targetId: file.id, to: other.actor.id });
+  assert.equal(proposed.statusCode, 201, proposed.body);
+  assert.equal(proposed.json().state, 'pending');
   assert.equal((await f.resources.get(file.id)).owner_id, team.id);
-  assert.equal((await call(other, '/api/requests/' + asked.json().id + '/approve')).json().state, 'approved');
+  const accepted = await call(other, '/api/transfers/' + proposed.json().id + '/accept');
+  assert.equal(accepted.statusCode, 200, accepted.body);
+  assert.equal(accepted.json().state, 'accepted');
+  const completed = await call(owner, '/api/transfers/' + proposed.json().id + '/complete', { kind: 'item', version: moved.json().version, content: forOther });
+  assert.equal(completed.statusCode, 200, completed.body);
   assert.equal((await f.resources.get(file.id)).owner_id, other.actor.id);
-  const passed = await app.inject({ method: 'POST', url: '/api/principals/' + bot.id + '/transfer',
-    headers: { authorization: 'Bearer ' + owner.token }, payload: { to: other.actor.id } });
-  assert.equal(passed.statusCode, 202, passed.body);
+  // Principal promotion requires target to already be a member.
+  await f.relations.draw(owner.actor, { subjectId: other.actor.id, relation: 'member', objectId: bot.id });
+  const passed = await call(owner, '/api/transfers', { kind: 'principal', targetId: bot.id, to: other.actor.id });
+  assert.equal(passed.statusCode, 201, passed.body);
   assert.equal((await f.principals.get(bot.id)).owner_id, owner.actor.id);
-  assert.equal((await call(other, '/api/requests/' + passed.json().id + '/approve')).json().state, 'approved');
+  assert.equal((await call(other, '/api/transfers/' + passed.json().id + '/accept')).json().state, 'accepted');
+  assert.equal((await call(owner, '/api/transfers/' + passed.json().id + '/complete', { kind: 'principal', contents: {} })).statusCode, 200);
   assert.equal((await f.principals.get(bot.id)).owner_id, other.actor.id);
 });
 
-test('承認までに頼んだ人が譲る権限を失っていると、承認されても移さない', async (t) => {
+test('承諾までに譲る権限を失っていると、完了しても移さない', async (t) => {
   const f = await fixture(), { app, call } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), helper = await f.person('Helper'), other = await f.person('Other');
   const file = await f.keep(owner.actor, owner.actor.id, 'report.txt', 'value');
   const role = { subjectId: helper.actor.id, relation: 'member', objectId: owner.actor.id };
   await f.relations.draw(owner.actor, role);
-  const content = await sealItemValue('value', await f.custody.ownerRecipients(other.actor.id), 2);
-  const asked = await call(helper, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: file.version, content });
-  assert.equal(asked.statusCode, 202, asked.body);
+  const proposed = await call(helper, '/api/transfers', { kind: 'item', targetId: file.id, to: other.actor.id });
+  assert.equal(proposed.statusCode, 201, proposed.body);
+  assert.equal((await call(other, '/api/transfers/' + proposed.json().id + '/accept')).statusCode, 200);
   await f.relations.erase(owner.actor, role);
-  const approved = await call(other, '/api/requests/' + asked.json().id + '/approve');
-  assert.equal(approved.statusCode, 200, approved.body);
-  const made = await call(helper, '/api/operations/' + approved.json().performed.id, undefined, 'GET');
-  assert.equal(made.json().state, 'failed'); assert.equal(made.json().error.code, 'forbidden');
+  const content = await resealItem((await f.custody.read(owner.actor, file.id)).content, owner.keys, await f.custody.ownerRecipients(other.actor.id), 2);
+  const completed = await call(helper, '/api/transfers/' + proposed.json().id + '/complete', { kind: 'item', version: file.version, content });
+  assert.equal(completed.statusCode, 403, completed.body);
   assert.equal((await f.resources.get(file.id)).owner_id, owner.actor.id);
 });
 
@@ -301,26 +308,27 @@ test('開始した鍵が取り消されると、その権限による所有者�
   const owner = await f.person('Owner'), other = await f.person('Other');
   const file = await f.keep(owner.actor, owner.actor.id, 'report.txt', 'value');
   const second = await f.authentication.issueKey(owner.actor.id, 'Second key');
-  const content = await sealItemValue('value', await f.custody.ownerRecipients(other.actor.id), 2);
-  const asked = await call(second, '/api/resources/' + file.id + '/transfer', { to: other.actor.id, version: file.version, content });
-  assert.equal(asked.statusCode, 202, asked.body);
+  const proposed = await call(second, '/api/transfers', { kind: 'item', targetId: file.id, to: other.actor.id });
+  assert.equal(proposed.statusCode, 201, proposed.body);
+  assert.equal((await call(other, '/api/transfers/' + proposed.json().id + '/accept')).statusCode, 200);
   await f.authentication.removeCredential(owner.actor, owner.actor.id, second.credential.id);
-  assert.equal((await call(other, '/api/requests/' + asked.json().id + '/approve')).statusCode, 401);
+  const content = await resealItem((await f.custody.read(owner.actor, file.id)).content, owner.keys, await f.custody.ownerRecipients(other.actor.id), 2);
+  assert.equal((await call(second, '/api/transfers/' + proposed.json().id + '/complete', { kind: 'item', version: file.version, content })).statusCode, 401);
   assert.equal((await f.resources.get(file.id)).owner_id, owner.actor.id);
 });
 
-test('鍵で守られた項目は、新しい持ち主向けに包んだ内容が、受け取る側の承認で保存される', async (t) => {
+test('鍵で守られた項目は、受け取る側の承諾後に新しい持ち主向けに包んで完了すると保存される', async (t) => {
   const f = await fixture(), { app, call } = await served(f);
   t.after(async () => { await app.close(); await f.close(); });
   const owner = await f.person('Owner'), other = await f.person('Other');
   const row = await f.keep(owner.actor, owner.actor.id, 'Token', 'kept value');
-  const passed = await sealItemValue('kept value', await f.custody.ownerRecipients(other.actor.id), 2);
-  const asked = await call(owner, '/api/resources/' + row.id + '/transfer', { to: other.actor.id, version: row.version, content: passed });
-  assert.equal(asked.statusCode, 202, asked.body);
-  assert.deepEqual(asked.json().proposal, { kind: 'transfer', item: { id: row.id, name: 'Token' }, to: { id: other.actor.id, name: 'Other' } });
+  const proposed = await call(owner, '/api/transfers', { kind: 'item', targetId: row.id, to: other.actor.id });
+  assert.equal(proposed.statusCode, 201, proposed.body);
   assert.equal((await f.resources.get(row.id)).owner_id, owner.actor.id);
-  const approvedResponse = await call(other, '/api/requests/' + asked.json().id + '/approve');
-  assert.equal(approvedResponse.json().state, 'approved', approvedResponse.body);
+  assert.equal((await call(other, '/api/transfers/' + proposed.json().id + '/accept')).json().state, 'accepted');
+  const passed = await resealItem((await f.custody.read(owner.actor, row.id)).content, owner.keys, await f.custody.ownerRecipients(other.actor.id), 2);
+  const completed = await call(owner, '/api/transfers/' + proposed.json().id + '/complete', { kind: 'item', version: row.version, content: passed });
+  assert.equal(completed.statusCode, 200, completed.body);
   assert.equal((await f.resources.get(row.id)).owner_id, other.actor.id);
   assert.equal(decode(await openItemValue((await f.custody.read(other.actor, row.id)).content, other.keys)),
     'kept value');

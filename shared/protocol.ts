@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { Id, Name, Recipient, Sealed, Time } from './contracts.js';
+import { Id, Name, Recipient, Resource, Sealed, Time, TransferView } from './contracts.js';
 import { Digest } from './digest.js';
 import { SealedItem, SealedItemRead } from './custody.js';
 import { ConnectionLabels } from './connections.js';
 
 const Version = z.number().int().positive();
-export const ResourceTransfer = z.object({ to: Id, version: Version, content: SealedItem.optional() }).strict();
+export const ResourceTransfer = z.object({ to: Id, version: Version, content: SealedItem }).strict();
 // Labels are what people read about an item. They are stored as given and carry no authority.
 export const ProtectedWrite = z.object({ id: Id, name: Name, ownerId: Id, content: SealedItem,
   labels: ConnectionLabels.optional(), version: Version.optional() }).strict();
@@ -16,6 +16,18 @@ export const Reprotection = z.object({ id: Id });
 export const KeyUpdates = z.record(Id, z.object({ version: Version, content: SealedItem }).strict());
 // An item to seal again, before a change is made, for whoever may open it once it is made.
 export const KeySharingItem = z.object({ id: Id, name: Name, version: Version, recipients: z.array(Recipient) }).strict();
+export const TransferRecipients = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('item'), recipients: z.array(Recipient) }).strict(),
+  z.object({ kind: z.literal('principal'), items: z.array(KeySharingItem) }).strict(),
+]);
+export const TransferComplete = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('item'), version: Version, content: SealedItem }).strict(),
+  z.object({ kind: z.literal('principal'), contents: KeyUpdates }).strict(),
+]);
+export const TransferCompleteResult = z.object({
+  transfer: TransferView,
+  resource: Resource.optional(),
+}).strict();
 export const RenewalOperation = z.object({
   id: Id, resource_id: Id, renewer_id: Id, expected_revision: z.number().int().positive(),
   state: z.enum(['prepared', 'in_flight', 'committed', 'uncertain', 'aborted']),

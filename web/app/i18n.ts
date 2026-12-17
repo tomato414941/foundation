@@ -243,10 +243,23 @@ const words: Record<string, [string, string]> = {
   ],
   removeShare: ['共有を解除', 'Remove access'],
   transfer: ['所有者を変更', 'Transfer ownership'],
+  transfers: ['所有者の変更', 'Ownership transfers'],
   transferTitle: ['所有者の変更', 'Ownership transfer'],
-  transferAwaitingRecipient: ['{{name}}の承認待ち', 'Waiting for {{name}} to approve'],
+  transferFrom: ['現在の所有者', 'Current owner'],
+  transferAwaitingRecipient: ['{{name}}の承諾を待っています。', 'Waiting for {{name}} to accept.'],
   transferShareLink: ['このリンクを{{name}}に送ってください。', 'Send this link to {{name}}.'],
-  transferDecline: ['拒否', 'Decline'],
+  transferRecipientHelp: ['承諾すると、現在の所有者が手続きを完了できるようになります。', 'Once you accept, the current owner can finish the transfer.'],
+  transferReadyToComplete: ['{{name}}が承諾しました。下のボタンで所有者の変更を完了してください。', '{{name}} accepted. Finish the ownership transfer below.'],
+  transferAwaitingSender: ['{{name}}が手続きを完了するのを待っています。', 'Waiting for {{name}} to finish the transfer.'],
+  transferCompleted: ['「{{item}}」の所有者を{{to}}に変更しました。', 'Ownership of “{{item}}” was transferred to {{to}}.'],
+  transferDeclined: ['この所有者の変更は断られました。', 'This ownership transfer was declined.'],
+  transferCancelled: ['この所有者の変更は取り消されました。', 'This ownership transfer was cancelled.'],
+  transferExpired: ['この所有者の変更は期限が切れました。', 'This ownership transfer expired.'],
+  accept: ['承諾する', 'Accept'],
+  completeTransfer: ['所有者の変更を完了する', 'Complete transfer'],
+  cancelTransfer: ['取り消す', 'Cancel transfer'],
+  managedConnectionTransferHelp: ['この接続は、あなたが管理している別のプリンシパルにのみ移せます。', 'This connection can only be transferred to another principal you manage.'],
+  managedConnectionNoTarget: ['移せる先のプリンシパルがありません。', 'There is no other principal you manage to transfer this connection to.'],
   recipient: ['共有相手のプリンシパルID', 'Recipient principal ID'],
   permissions: ['許可する操作', 'Permissions'],
   granted: ['権限を付与したプリンシパル', 'Principals with access'],
@@ -542,6 +555,8 @@ const words: Record<string, [string, string]> = {
   enterPrincipalId: ['プリンシパルIDを入力', 'Enter principal ID'],
   selectPrincipal: ['プリンシパルを選択', 'Select a principal'],
   'state.pending': ['確認待ち', 'Pending'],
+  'state.accepted': ['承諾済み', 'Accepted'],
+  'state.completed': ['完了', 'Completed'],
   'state.approved': ['承認済み', 'Approved'],
   'state.declined': ['断られた', 'Declined'],
   'state.expired': ['期限切れ', 'Expired'],
@@ -811,6 +826,46 @@ errors.push([
   ['connection_uncertain'],
   'この接続はトークンの更新結果を確認できていません。1時間たつと、次に使うときに取り直します。急ぐときはサービスに再接続してください。',
   'The result of this connection\'s token update is unknown. After an hour it is renewed again the next time it is used. To use it sooner, reconnect the service.',
+], [
+  ['same_owner'],
+  '現在の所有者と同じプリンシパルには移管できません。',
+  'Choose a different principal from the current owner.',
+], [
+  ['managed_connection_transfer_forbidden'],
+  'この接続は、あなたが管理していないプリンシパルには移管できません。',
+  'This connection can only be transferred to a principal you manage.',
+], [
+  ['member_required'],
+  'このプリンシパルを移管するには、先に新しい所有者をメンバーに追加してください。',
+  'Add the new owner as a member of this principal before transferring it.',
+], [
+  ['application_access_required'],
+  'この接続を使うには接続用アプリも必要です。先に新しい所有者がそのアプリを開けるようにしてください。',
+  'Using this connection also requires its application. Give the new owner access to the app first.',
+], [
+  ['transfer_pending'],
+  'この項目には進行中の所有者の変更があります。完了または取り消してから、もう一度お試しください。',
+  'An ownership transfer is already in progress for this item. Finish or cancel it first.',
+], [
+  ['same_controller_transfer'],
+  'あなたが管理しているプリンシパルへは、直接所有者を変更してください。',
+  'Transfer directly when you manage the new owner.',
+], [
+  ['content_changed', 'unexpected_content'],
+  '内容が変更されているため完了できませんでした。再読み込みして、もう一度お試しください。',
+  'The contents changed before completion. Reload and try again.',
+], [
+  ['transfer_limit'],
+  '進行中の所有者の変更が上限に達しました。完了または取り消してから続けてください。',
+  'You have reached the limit of active ownership transfers. Finish or cancel one first.',
+], [
+  ['transfer_ended'],
+  'この所有者の変更はすでに終了しています。',
+  'This ownership transfer has already ended.',
+], [
+  ['transfer_not_accepted'],
+  '相手の承諾後に所有者の変更を完了できます。',
+  'Wait for the recipient to accept before completing the transfer.',
 ]);
 for (const [codes, ja, en] of errors) for (const code of codes) words['errors.' + code] = [ja, en];
 const resources = Object.fromEntries(

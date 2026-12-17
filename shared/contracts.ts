@@ -473,9 +473,37 @@ export type RequestedOperation = z.infer<typeof Operation>;
 export const OperationTitle = z.object({ ja: z.string(), en: z.string() }).strict();
 export type OperationTitle = z.infer<typeof OperationTitle>;
 const Named = z.object({ id: Id, name: Name });
-// A change its requester has made its own side of, waiting on the side the request is sent to: something passed to a
-// new owner. The requester makes it once that side agrees.
-export const Proposal = z.object({ kind: z.literal('transfer'), item: Named, to: Named });
+export const TransferKind = z.enum(['item', 'principal']);
+export type TransferKind = z.infer<typeof TransferKind>;
+export const TransferState = z.enum(['pending', 'accepted', 'completed', 'declined', 'cancelled', 'expired']);
+export type TransferState = z.infer<typeof TransferState>;
+export const TransferTarget = Named;
+export const TransferView = z.object({
+  id: Id,
+  kind: TransferKind,
+  target: TransferTarget,
+  from: Named,
+  fromOwner: Named,
+  to: Named,
+  state: TransferState,
+  createdAt: Time,
+  expiresAt: Time,
+  acceptedAt: Time.nullable(),
+  completedAt: Time.nullable(),
+  endedAt: Time.nullable(),
+  url: z.url(),
+  canAccept: z.boolean(),
+  canDecline: z.boolean(),
+  canCancel: z.boolean(),
+  canComplete: z.boolean(),
+}).strict();
+export type TransferRecordView = z.infer<typeof TransferView>;
+export const TransferCreate = z.object({
+  kind: TransferKind,
+  targetId: Id,
+  to: Id,
+}).strict();
+export type TransferCreateInput = z.infer<typeof TransferCreate>;
 export const DeviceRequest = z.object({
   id: Id,
   name: Name,

@@ -19,7 +19,7 @@ import { reviewer, OperationReview } from './operation-review';
 import { OperationResult, operationTitle } from './operation-details';
 import { Button } from './components/ui/button';
 import { InputField, TextareaField } from './form-fields';
-import { Copy, DateText, Detail, ErrorNotice, ExternalLink, Notice, Page, Panel, ProposalText, State, usePolling } from './components';
+import { Copy, DateText, Detail, ErrorNotice, ExternalLink, Notice, Page, Panel, State, usePolling } from './components';
 
 function substitute(value: JsonValue, approver: string, requester: string): JsonValue {
   if (value === '$approver') return approver;
@@ -41,10 +41,10 @@ function configuration(invocation: OperationCall, input: OperationCall['input'],
     .map(key => [key, input[key]!])) as Record<string, JsonValue>;
 }
 // Approvals that let someone open what the approver holds: once approved, this browser seals those items for them.
-const resealing = ({ proposal, operation }: RequestRecordView) => !proposal && (
+const resealing = ({ operation }: RequestRecordView) =>
   operation.name === 'connection.authorize' ||
   operation.name === 'connection.connect' && Array.isArray(operation.input.users) && operation.input.users.length > 0 ||
-  operation.name === 'relation.draw' && ['delegate', 'member', 'revealer', 'editor'].includes(String(operation.input.relation)));
+  operation.name === 'relation.draw' && ['delegate', 'member', 'revealer', 'editor'].includes(String(operation.input.relation));
 type PageArgs = { params: { id?: string }; request: Request };
 // Read the operation if the request has been approved.
 async function readItem(id: string, signal?: AbortSignal) {
@@ -61,8 +61,7 @@ export async function clientLoader({ params, request }: PageArgs) {
       throw redirect('/signin?returnTo=' + encodeURIComponent(new URL(request.url).pathname));
     throw error;
   }
-  const needsKeys = read.item.operation.name !== 'resource.transfer' || !!read.item.operation.input.content;
-  if (account.principal && needsKeys) await holdingKeys(request, account.principal);
+  if (account.principal) await holdingKeys(request, account.principal);
   let progress: Awaited<ReturnType<Awaited<ReturnType<typeof connectionClient>>['progress']>> | null = null;
   let operationError: string | null = read.made?.error?.code ?? null;
   if (read.made?.canPerform && read.made.continuation) {
@@ -75,7 +74,7 @@ export async function clientLoader({ params, request }: PageArgs) {
   const { item, made } = read;
   const current = inputOperation(item, made, account.principal?.id ?? '');
   const { operation } = item;
-  const review = item.state === 'pending' && !item.proposal && !operation.keyholder;
+  const review = item.state === 'pending' && !operation.keyholder;
   const reviewContext = { approver: item.canAnswer ? account.principal : null, requester: item.from,
     principals: [...account.principals, item.from, ...(item.to ? [item.to] : [])],
     inspect: !!account.principal, signal: request.signal };
@@ -141,7 +140,6 @@ export default function RequestPage() {
   const { operation } = item, waiting = item.state === 'pending', status = made?.state;
   const active = waiting || status === 'in_progress' || status === 'stopped';
   const requester = item.from.id === account.principal?.id;
-  const transferring = operation.name === 'resource.transfer';
   const shareUrl = item.url;
   const sealing = useResealing(account.principal?.id);
   const approvalAccepted = waiting && navigation.state !== 'idle' && sealing?.requestId === item.id;
@@ -156,16 +154,16 @@ export default function RequestPage() {
     : status === 'succeeded' ? 'requestConnected' : item.state === 'declined' ? 'requestConnectDeclined'
       : item.state === 'withdrawn' ? 'requestConnectWithdrawn' : connectionCancelled ? 'requestConnectCancelled' : 'requestConnect';
   // Once a request is carried out, its heading says what was done, in the words it was asked in.
-  const done = recipientRequest && !transferring && !focusedConnection && status === 'succeeded' &&
+  const done = recipientRequest && !focusedConnection && status === 'succeeded' &&
     i18n.exists('done.' + operation.name) ? t('done.' + operation.name) : null;
   // A request that ended otherwise says how it ended, naming what was asked below.
-  const ended = recipientRequest && !transferring && !focusedConnection && !active && status !== 'succeeded'
+  const ended = recipientRequest && !focusedConnection && !active && status !== 'succeeded'
     ? item.state === 'expired' ? 'requestExpiredTitle' : item.state === 'declined' ? 'requestDeclinedTitle'
       : item.state === 'withdrawn' ? 'requestWithdrawnTitle' : status === 'failed' ? 'requestFailedTitle'
       : status === 'uncertain' ? 'requestUncertainTitle' : status === 'cancelled' ? 'requestCancelledTitle' : null : null;
-  const title = transferring ? t('transferTitle') : focusedConnection && service ? t(connectionTitle, { name: service })
+  const title = focusedConnection && service ? t(connectionTitle, { name: service })
     : focusedConnection ? t(connectionAction)
-    : done ?? (ended ? t(ended) : null) ?? (recipientRequest && !item.proposal
+    : done ?? (ended ? t(ended) : null) ?? (recipientRequest
       ? operationTitle(operation, i18n.language) : t('request'));
   const showForm = waiting || active && (!!current || !!progress);
   const Container = recipientRequest ? 'div' : Panel;
@@ -174,7 +172,7 @@ export default function RequestPage() {
   usePolling(active, progress?.kind === 'pending' || progress?.kind === 'authorize' ? 2000 : 5000);
   const form = !approvalAccepted && showForm && <Form method="post">
     <div className="flex min-w-0 flex-col gap-6">
-      {!item.proposal && <Container title={recipientRequest ? undefined : operationTitle(operation, i18n.language)}>
+      <Container title={recipientRequest ? undefined : operationTitle(operation, i18n.language)}>
         <div className="flex min-w-0 flex-col gap-4">
           {inputForm && <OperationInputFields data={inputForm}
             requestPrincipalId={recipientRequest && focusedConnection ? account.principal?.id : undefined} />}
@@ -189,13 +187,13 @@ export default function RequestPage() {
             {input.site && <ExternalLink href={input.site}>{t('serviceConsole')}</ExternalLink>}
           </div>)}
         </div>
-      </Container>}
+      </Container>
       {focusedConnection && waiting && requestConnection?.usersConfigured && <ConnectionUsers users={requestConnection.users} />}
       {focusedConnection && progress && <ConnectionProgress progress={progress} cancelIntent="cancel" review
         authorization={{ label: t('requestContinueAtService', { name: service }), newWindow: requestConnection?.method?.kind === 'approval' }} />}
       {waiting && item.canAnswer && !item.to && <InputField name="code" label={t('code')} required autoComplete="off" hint={t('codeHelp')} />}
       {(waiting && item.canAnswer || current && !waiting && !made?.continuation) && <div className="flex flex-wrap items-center gap-4">
-        <Button className={focusedConnection ? connectionRequestAction : transferring ? 'min-h-11 px-4' : undefined} type="submit" name="intent" value={waiting ? 'approve' : 'continue'}
+        <Button className={focusedConnection ? connectionRequestAction : undefined} type="submit" name="intent" value={waiting ? 'approve' : 'continue'}
           loading={navigation.state !== 'idle' && (focusedConnection || !['decline', 'withdraw', 'cancel'].includes(String(navigation.formData?.get('intent'))))}
           disabled={navigation.state !== 'idle'}>
           {focusedConnection ? requestConnection?.method?.registration.kind === 'authorization'
@@ -204,11 +202,11 @@ export default function RequestPage() {
             : t(waiting ? 'approve' : current?.name === 'connection.connect' ? 'connect' : 'save')}
           {focusedConnection && requestConnection?.method?.registration.kind === 'authorization' && <ArrowUpRight aria-hidden="true" />}
         </Button>
-        {waiting && item.canAnswer && <Button className={focusedConnection ? 'min-h-12 px-4 text-muted-foreground' : transferring ? 'min-h-11 px-4 text-muted-foreground' : undefined} type="submit" name="intent" value="decline" formNoValidate variant="ghost" disabled={navigation.state !== 'idle'}>{t(transferring ? 'transferDecline' : 'decline')}</Button>}
-        {recipientRequest && waiting && !focusedConnection && !transferring && <span className="text-sm text-muted-foreground">{t('expires')} <DateText value={item.expiresAt} /></span>}
+        {waiting && item.canAnswer && <Button className={focusedConnection ? 'min-h-12 px-4 text-muted-foreground' : undefined} type="submit" name="intent" value="decline" formNoValidate variant="ghost" disabled={navigation.state !== 'idle'}>{t('decline')}</Button>}
+        {recipientRequest && waiting && !focusedConnection && <span className="text-sm text-muted-foreground">{t('expires')} <DateText value={item.expiresAt} /></span>}
       </div>}
       {item.canWithdraw && <Button type="submit" name="intent" value="withdraw" formNoValidate disabled={navigation.state !== 'idle'}
-        variant={transferring ? 'ghost' : 'destructive'} className={transferring ? 'min-h-11 w-fit px-4 text-muted-foreground' : undefined}>
+        variant="destructive">
         {t('withdrawRequest')}
       </Button>}
     </div>
@@ -249,25 +247,8 @@ export default function RequestPage() {
     {(done || ended) && <p role="status" className="sr-only">{title}</p>}
     {ended && <p className="font-medium">{operationTitle(operation, i18n.language)}</p>}
     {waiting && item.message && <blockquote className="border-l-2 pl-3 leading-relaxed whitespace-pre-wrap wrap-anywhere">{item.message}</blockquote>}
-    {item.proposal && <p className="font-medium leading-relaxed wrap-anywhere"><ProposalText proposal={item.proposal} /></p>}
     {requestState}
   </>;
-  if (transferring && requester && waiting && item.proposal?.kind === 'transfer') return <Page title={title} narrow>
-    <ErrorNotice error={result && 'error' in result && typeof result.error === 'string' ? result.error : operationError} />
-    <Panel>
-      <p role="status" className="font-medium">{t('transferAwaitingRecipient', { name: item.proposal.to.name })}</p>
-      <p className="leading-relaxed wrap-anywhere"><ProposalText proposal={item.proposal} /></p>
-      <div className="flex min-w-0 flex-col gap-2">
-        <p className="text-sm text-muted-foreground">{t('transferShareLink', { name: item.proposal.to.name })}</p>
-        <div className="flex min-w-0 items-start gap-2">
-          <Link className="min-w-0 break-all text-sm underline underline-offset-4" to={new URL(shareUrl).pathname + new URL(shareUrl).hash}>{shareUrl}</Link>
-          <Copy value={shareUrl} />
-        </div>
-      </div>
-      <p className="text-sm text-muted-foreground">{t('expires')} <DateText value={item.expiresAt} /></p>
-      {form}
-    </Panel>
-  </Page>;
   return <Page title={title} narrow>
     <ErrorNotice error={result && 'error' in result && typeof result.error === 'string' ? result.error : operationError} />
     {!recipientRequest && <ResealingNotice principalId={account.principal?.id} requestId={item.id} />}
@@ -279,8 +260,7 @@ export default function RequestPage() {
         <Detail label={t('requestedTo')}>{item.to?.name ?? '—'}</Detail>
         <Detail label={t('created')}><DateText value={item.createdAt} seconds /></Detail>
         {waiting && <Detail label={t('expires')}><DateText value={item.expiresAt} /></Detail>}
-        {item.proposal ? <p className="font-medium leading-relaxed wrap-anywhere"><ProposalText proposal={item.proposal} /></p> :
-          <p className="leading-relaxed whitespace-pre-wrap">{item.message || t('noMessage')}</p>}
+        <p className="leading-relaxed whitespace-pre-wrap">{item.message || t('noMessage')}</p>
         {requester && waiting && <Detail label={t('url')}><Link className="underline underline-offset-4" to={new URL(shareUrl).pathname + new URL(shareUrl).hash}>{item.url}</Link><Copy value={shareUrl} /></Detail>}
         {waitingNotice}
       </Panel>

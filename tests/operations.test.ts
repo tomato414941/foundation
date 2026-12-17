@@ -265,23 +265,6 @@ test('サービスでの許可を待つ接続をやめると、操作は取り�
   assert.equal('state' in ended && ended.state, 'cancelled');
 });
 
-test('相手の同意が要る譲渡は相手への依頼になり、相手が承認すると一度だけ行われる', async t => {
-  const f = await flowFixture(); t.after(f.close);
-  const item = await f.keepValue('Handoff', 'handoff-value');
-  const content = await sealItemValue('handoff-value', await f.context.custody.ownerRecipients(f.stranger.actor.id), 2);
-  const asked = RequestView.parse(await f.client.api.json('/api/operations', { method: 'POST', body: { name: 'resource.transfer',
-    input: { id: item.id, to: f.stranger.actor.id, version: item.version, content } } }));
-  assert.equal(asked.to?.id, f.stranger.actor.id); assert.equal(asked.proposal?.kind, 'transfer');
-  assert.equal((await f.resources.get(item.id)).owner_id, f.owner.actor.id);
-  const recipient = f.api(f.stranger.token);
-  const approved = await recipient.json('/api/requests/' + asked.id + '/approve', { method: 'POST', body: {} }, RequestView);
-  assert.equal(approved.performed?.state, 'succeeded');
-  assert.equal((await f.resources.get(item.id)).owner_id, f.stranger.actor.id);
-  const transfer = await f.client.api.json('/api/operations/' + approved.performed!.id, {}, OperationView);
-  assert.equal(transfer.actor.id, f.owner.actor.id);
-  await assert.rejects(recipient.json('/api/requests/' + asked.id + '/approve', { method: 'POST', body: {} }), { code: 'request_answered' });
-});
-
 test('同じIDで送った操作は一度だけ行い、違う入力でのIDの使い回しを拒む', async t => {
   const f = await flowFixture(); t.after(f.close);
   const id = crypto.randomUUID(), body = { id, name: 'principal.create', input: { ownerId: f.owner.actor.id, name: 'Idempotent group' } };
@@ -294,15 +277,8 @@ test('同じIDで送った操作は一度だけ行い、違う入力でのIDの�
     input: { ownerId: f.owner.actor.id, name: 'Changed group' } } }), { code: 'operation_conflict' });
 });
 
-test('HTTPで送られた変更も操作として行い、相手の同意が要るときは依頼を返す', async t => {
+test('HTTPで送られた変更も操作として履歴に残る', async t => {
   const f = await flowFixture(() => jsonResponse({ ok: true })); t.after(f.close);
-  const item = await f.keepValue('Endpoint handoff', 'handoff-value');
-  const content = await sealItemValue('handoff-value', await f.context.custody.ownerRecipients(f.stranger.actor.id), 2);
-  const response = await f.app.inject({ method: 'POST', url: '/api/resources/' + item.id + '/transfer',
-    headers: { authorization: 'Bearer ' + f.owner.token }, payload: { to: f.stranger.actor.id, version: item.version, content } });
-  assert.equal(response.statusCode, 202, response.body);
-  const asked = RequestView.parse(response.json());
-  assert.equal(asked.state, 'pending'); assert.equal(asked.from.id, f.owner.actor.id);
   const renamed = await f.app.inject({ method: 'PATCH', url: '/api/principals/' + f.owner.actor.id,
     headers: { authorization: 'Bearer ' + f.owner.token }, payload: { name: 'Renamed through HTTP' } });
   assert.equal(renamed.statusCode, 200, renamed.body);

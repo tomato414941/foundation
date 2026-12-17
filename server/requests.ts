@@ -5,7 +5,6 @@ import { iso } from './database.js';
 import type { Actor, Authorization } from './authorization.js';
 import { principal } from './authorization.js';
 import type { Principals } from './principals.js';
-import type { Proposed } from './relations.js';
 import type { Vault } from './vault.js';
 import { digest } from './vault.js';
 import type { Audit } from './audit.js';
@@ -13,11 +12,11 @@ import type { DefinitionRegistry } from './definitions.js';
 import type { Operations } from './operations.js';
 import { fail, required } from './errors.js';
 import { atPointer, setPointer } from '../shared/values.js';
-import { Id, Operation } from '../shared/contracts.js';
+import { Id } from '../shared/contracts.js';
 import type { JsonValue, RequestedOperation, Settings } from '../shared/contracts.js';
 import { hash } from '../shared/digest.js';
 import { RequestCreate, RequestView } from '../shared/operations.js';
-import type { OperationCall, OperationRecordView, RequestRecordView } from '../shared/operations.js';
+import type { OperationRecordView, RequestRecordView } from '../shared/operations.js';
 
 type State = RequestRecordView['state'];
 // Who asked, with the sign-in and consent it asked with, and the operation it asked for: kept encrypted.
@@ -28,7 +27,7 @@ interface Snapshot {
 }
 interface RequestRow {
   id: string; from_id: string; to_id: string | null; owner_id: string | null; message: string; operation_record: string;
-  proposal: Proposed | null; code_hash: string | null; attempts: number; state: State; expires_at: Date;
+  code_hash: string | null; attempts: number; state: State; expires_at: Date;
   created_at: Date; answered_at: Date | null; answered_by: string | null;
 }
 
@@ -51,14 +50,6 @@ export class Requests {
     if (row.to_id) return this.authorization.holds(actor.id, principal(row.to_id), 'stands');
     return !!row.code_hash && actor.id !== row.from_id;
   }
-  private async proposal(proposed: Proposed | null) {
-    if (!proposed) return null;
-    const named = async (id: string) => {
-      const found = await this.db.one<{ name: string }>('SELECT name FROM principals WHERE id=$1 UNION ALL SELECT name FROM resources WHERE id=$1', [id]);
-      return { id, name: found?.name ?? id };
-    };
-    return { kind: proposed.kind, item: await named(proposed.itemId), to: await named(proposed.to) };
-  }
   private describe(operation: RequestedOperation) {
     if (!this.definitions.has(operation.name))
       return { ...operation, title: { ja: operation.name, en: operation.name }, keyholder: false, configure: [] };
@@ -75,7 +66,7 @@ export class Requests {
     const returnUrl = settings?.settings.returnUrl ? new URL(settings.settings.returnUrl) : null;
     if (returnUrl) { returnUrl.searchParams.set('requestId', row.id); returnUrl.searchParams.set('state', row.state); }
     return RequestView.parse({ id: row.id, from: { id: from.id, name: from.name }, to: to ? { id: to.id, name: to.name } : null,
-      message: row.message, operation: this.describe(snapshot.operation), proposal: await this.proposal(row.proposal),
+      message: row.message, operation: this.describe(snapshot.operation),
       state: row.state, createdAt: iso(row.created_at), expiresAt: iso(row.expires_at),
       answeredAt: row.answered_at ? iso(row.answered_at) : null,
       performed: performed ?? null, url: this.origin + '/requests/' + row.id,
@@ -149,27 +140,19 @@ export class Requests {
     const alphabet = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
     const code = invitation ? Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('') : undefined;
     const id = input.id ?? randomUUID(), expiresAt = new Date(Date.now() + input.expiresInMinutes * 60_000);
-    const created = await this.insert({ id, from: actor, to: to ?? null, message: input.message, operation, proposal: null,
+    const created = await this.insert({ id, from: actor, to: to ?? null, message: input.message, operation,
       code: code ?? null, expiresAt, submission });
     const row = await this.row(id);
     return created ? this.view(row, actor, code) : replay(row);
   }
-  // A change the actor made its own side of, sent to the principal whose agreement it needs.
-  async propose(creatorActor: Actor, to: string, proposed: Proposed, operation: OperationCall) {
-    const id = randomUUID(), expiresAt = new Date(Date.now() + 86_400_000);
-    const created = await this.insert({ id, from: creatorActor, to, message: '', operation: Operation.parse(operation),
-      proposal: proposed, code: null, expiresAt, submission: null });
-    if (!created) fail(409, 'request_conflict', 'Create the request again.');
-    return this.view(await this.row(id), creatorActor);
-  }
   private async insert(input: { id: string; from: Actor; to: string | null; message: string; operation: RequestedOperation;
-    proposal: Proposed | null; code: string | null; expiresAt: Date; submission: string | null }) {
+    code: string | null; expiresAt: Date; submission: string | null }) {
     const snapshot: Snapshot = { creatorActor: this.operations.authority(input.from), operation: input.operation, submission: input.submission };
     const owner = input.operation.input.ownerId;
-    const result = await this.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,message,operation_record,proposal,code_hash,state,expires_at)
-      VALUES($1,$2,$3,(SELECT id FROM principals WHERE id=$4),$5,$6,$7,$8,'pending',$9) ON CONFLICT(id) DO NOTHING`,
+    const result = await this.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,message,operation_record,code_hash,state,expires_at)
+      VALUES($1,$2,$3,(SELECT id FROM principals WHERE id=$4),$5,$6,$7,'pending',$8) ON CONFLICT(id) DO NOTHING`,
     [input.id, input.from.id, input.to, Id.safeParse(owner).success ? owner : input.to ?? input.from.id, input.message,
-      await this.vault.encrypt(snapshot, 'request:' + input.id), input.proposal ? JSON.stringify(input.proposal) : null,
+      await this.vault.encrypt(snapshot, 'request:' + input.id),
       input.code ? digest(input.code) : null, input.expiresAt]);
     return result.rowCount;
   }
@@ -191,27 +174,21 @@ export class Requests {
       if (!attempted || digest((code ?? '').replaceAll('-', '').toUpperCase()) !== row.code_hash) fail(400, 'invalid_code', 'Enter the code shown by the requesting device.');
     }
     const approverId = actor.id;
-    // A change the requester made its side of is made as the requester, with the approver's agreement.
-    const approver: Actor = row.proposal ? { ...snapshot.creatorActor, agreedBy: approverId, approvalId: id }
-      : { id: approverId, ...(actor.credentialId ? { credentialId: actor.credentialId } : {}), approvalId: id };
+    const approver: Actor = { id: approverId, ...(actor.credentialId ? { credentialId: actor.credentialId } : {}), approvalId: id };
     const operation = snapshot.operation;
     const historyInput = this.definitions.get(operation.name).historyInput?.(operation.input);
     if (Object.keys(values).some(pointer => !operation.inputs.some(field => field.pointer === pointer && !field.secret)))
       fail(400, 'unexpected_input', 'Only provide the fields this request asks for.');
-    if (row.proposal && (Object.keys(values).length || Object.keys(configuration).length))
-      fail(400, 'operation_changed', 'Approve the change exactly as it was proposed.');
     for (const field of operation.inputs.filter(field => !field.secret)) {
       if (values[field.pointer] === undefined) fail(400, 'missing_input', 'Complete the requested fields.');
       try { setPointer(operation.input, field.pointer, values[field.pointer]!); }
       catch { fail(400, 'invalid_pointer', 'The requested input target was not found.'); }
     }
-    if (!row.proposal) operation.input = this.substitute(operation.input, approverId, row.from_id) as Record<string, JsonValue>;
+    operation.input = this.substitute(operation.input, approverId, row.from_id) as Record<string, JsonValue>;
     const configured = Object.keys(configuration).length ? this.definitions.configure(operation, configuration) : operation;
-    const { invocation } = await this.definitions.prepareFor(row.proposal ? snapshot.creatorActor : actor, configured);
+    const { invocation } = await this.definitions.prepareFor(actor, configured);
     const operationId = await this.db.transaction(async connection => {
       await this.authorization.active(actor, connection);
-      // A change made as its requester needs the requester's sign-in still to hold.
-      if (row.proposal) await this.authorization.active(snapshot.creatorActor, connection);
       const locked = required(await this.db.one<RequestRow>('SELECT * FROM requests WHERE id=$1 FOR UPDATE', [id], connection));
       if (locked.state !== 'pending' || locked.expires_at.getTime() <= Date.now())
         fail(409, 'request_answered', 'This request has already been answered.');

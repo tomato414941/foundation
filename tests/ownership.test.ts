@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fixture, sealItemValue } from './support.js';
+import { fixture } from './support.js';
+import { resealItem } from '../shared/custody.js';
 
 test('所有の始まりを、作ったときと持ち主が変わるたびに記録する', async (t) => {
   const f = await fixture();
@@ -16,7 +17,7 @@ test('所有の始まりを、作ったときと持ち主が変わるたびに�
   assert.equal(await owned('principals', owner.actor.id), null);
   assert.equal(await owned('principals', team.id), (await f.principals.get(team.id)).created_at.toISOString());
   await f.custody.transfer(owner.actor, team.id, { id: kept.id, name: kept.name, ownerId: team.id, version: kept.version,
-    content: await sealItemValue('value', await f.custody.ownerRecipients(team.id), 2) });
+    content: await resealItem((await f.custody.read(owner.actor, kept.id)).content, owner.keys, await f.custody.ownerRecipients(team.id), 2) });
   assert.equal(await owned('resources', kept.id), await recorded(kept.id));
   const device = await f.principals.create('Device', null);
   assert.equal(await owned('principals', device.id), null);

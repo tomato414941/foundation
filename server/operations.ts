@@ -7,14 +7,12 @@ import type { Principals } from './principals.js';
 import type { Vault } from './vault.js';
 import type { DefinitionRegistry } from './definitions.js';
 import { OperationFailed } from './definitions.js';
-import { AgreementNeeded } from './relations.js';
-import type { Requests } from './requests.js';
 import { fail, failure, required } from './errors.js';
 import { Id } from '../shared/contracts.js';
 import type { JsonValue } from '../shared/contracts.js';
 import { hash } from '../shared/digest.js';
 import { OperationInput, OperationView, serviceStep } from '../shared/operations.js';
-import type { OperationCall, OperationContinuation, OperationRecordView, RequestRecordView } from '../shared/operations.js';
+import type { OperationCall, OperationContinuation, OperationRecordView } from '../shared/operations.js';
 import type { z } from 'zod';
 
 type State = OperationRecordView['state'];
@@ -35,12 +33,10 @@ interface OperationRow {
 }
 
 // An operation changes something in Foundation. Its actor makes it at once; one that seals what it saves is made by the
-// actor's device, which sends what it sealed, or first waits on the service it connects to. An operation that needs
-// another principal's agreement becomes a request to it, and the requested operation is made once that principal approves.
+// actor's device, which sends what it sealed, or first waits on the service it connects to.
 export class Operations {
   constructor(readonly db: Database, readonly vault: Vault, readonly authorization: Authorization,
-    readonly definitions: DefinitionRegistry, readonly principals: Principals, readonly origin: string,
-    readonly requests: () => Requests) {}
+    readonly definitions: DefinitionRegistry, readonly principals: Principals, readonly origin: string) {}
 
   private read(row: OperationRow) { return this.vault.decrypt<Snapshot>(row.record, 'operation:' + row.id); }
   private async row(id: string, connection: Queryable = this.db.pool) {
@@ -61,17 +57,19 @@ export class Operations {
     return typeof value === 'string' && Id.safeParse(value).success ? value : null;
   }
   async view(row: OperationRow, snapshot: Snapshot, viewer: Actor | null): Promise<OperationRecordView> {
-    const definition = this.definitions.get(row.name), actor = await this.principals.named(row.actor_id);
+    const definition = this.definitions.has(row.name) ? this.definitions.get(row.name) : null;
+    const actor = await this.principals.named(row.actor_id);
     const result = snapshot.result;
     const fault = result && typeof result === 'object' && !Array.isArray(result) && 'error' in result ? result.error : null;
     const error = fault && typeof fault === 'object' && !Array.isArray(fault) && typeof fault.code === 'string' && typeof fault.message === 'string'
       ? { code: fault.code, message: fault.message } : null;
     const acts = !!viewer && await this.acts(viewer, row);
-    return OperationView.parse({ id: row.id, name: row.name, title: this.definitions.describe({ name: row.name, input: snapshot.input }),
-      input: snapshot.input, keyholder: definition.keyholder, configure: [...definition.configure],
+    return OperationView.parse({ id: row.id, name: row.name,
+      title: definition ? this.definitions.describe({ name: row.name, input: snapshot.input }) : { ja: row.name, en: row.name },
+      input: snapshot.input, keyholder: definition?.keyholder ?? false, configure: definition ? [...definition.configure] : [],
       ownerId: row.owner_id, actor: { id: actor.id, name: actor.name },
       requestId: row.request_id,
-      state: row.state, result: error ? null : result !== null && definition.resultView ? definition.resultView(result) : result, error,
+      state: row.state, result: error ? null : result !== null && definition?.resultView ? definition.resultView(result) : result, error,
       continuation: snapshot.continuation,
       canPerform: acts && (['stopped', 'failed'].includes(row.state) || row.state === 'in_progress' && !!snapshot.continuation),
       canCancel: acts && (row.state === 'stopped' || row.state === 'in_progress' && !!snapshot.continuation),
@@ -131,7 +129,7 @@ export class Operations {
     } catch { /* The operation records its own failure; a busy operation is already claimed. */ }
   }
 
-  async perform(actor: Actor, body: z.input<typeof OperationInput>): Promise<OperationRecordView | RequestRecordView> {
+  async perform(actor: Actor, body: z.input<typeof OperationInput>): Promise<OperationRecordView> {
     await this.authorization.active(actor);
     const call = OperationInput.parse(body), id = call.id ?? randomUUID();
     const submission = await hash({ name: call.name, input: call.input, proof: call.proof === undefined ? null : await hash(call.proof),
@@ -164,7 +162,7 @@ export class Operations {
     });
   }
   // Makes a stopped or failed operation, or finishes one that waited on its service with what the device sealed.
-  async continue(actor: Actor, id: string, proof?: JsonValue): Promise<OperationRecordView | RequestRecordView> {
+  async continue(actor: Actor, id: string, proof?: JsonValue): Promise<OperationRecordView> {
     await this.authorization.active(actor);
     const row = await this.recover(await this.row(id));
     if (!(await this.acts(actor, row))) fail(403, 'forbidden', 'Make this operation as the principal it belongs to.');
@@ -235,7 +233,7 @@ export class Operations {
     return { row, snapshot };
   }
 
-  private async make(row: OperationRow, snapshot: Snapshot, proof?: JsonValue): Promise<OperationRecordView | RequestRecordView> {
+  private async make(row: OperationRow, snapshot: Snapshot, proof?: JsonValue): Promise<OperationRecordView> {
     const definition = this.definitions.get(row.name), invocation = { name: row.name, input: snapshot.input };
     snapshot.inFlight = true;
     await this.save(row, snapshot, 'in_progress');
@@ -246,12 +244,6 @@ export class Operations {
         : await this.definitions.execute(snapshot.actor, invocation);
     } catch (error) {
       snapshot.inFlight = false;
-      if (error instanceof AgreementNeeded && !snapshot.actor.approvalId && !row.request_id) {
-        // The other side is asked: the change waits for its agreement as a request, and is made once it agrees.
-        const request = await this.requests().propose(snapshot.actor, error.to, error.proposed, invocation);
-        await this.db.pool.query('DELETE FROM operations WHERE id=$1', [row.id]);
-        return request;
-      }
       if (error instanceof OperationFailed) {
         snapshot.result = { error: { code: error.code, message: error.message }, result: error.result };
         snapshot.continuation = null;

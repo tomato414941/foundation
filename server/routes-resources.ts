@@ -102,21 +102,6 @@ export async function routesResources(app: ApiApp, context: Context) {
     },
   );
   app.get(
-    '/api/resources/:id/transfer-recipients',
-    {
-      schema: {
-        params: C.IdParams,
-        querystring: z.object({ to: C.Id }),
-        response: { 200: C.listOf(C.Recipient) },
-      },
-    },
-    async (request) => {
-      await authorization.requireResource(actor(request), await resources.get(request.params.id), 'transfer');
-      await context.principals.get(request.query.to);
-      return { items: await context.custody.ownerRecipients(request.query.to), next: null };
-    },
-  );
-  app.get(
     '/oauth/callback',
     {
       schema: {

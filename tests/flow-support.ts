@@ -28,7 +28,7 @@ export const jsonResponse = (value: unknown): OutboundResponse => ({ status: 200
 export async function flowFixture(respond: (request: OutboundRequest) => OutboundResponse | Promise<OutboundResponse>
   = () => jsonResponse({ ok: true }), aws?: AwsConnectionProvider) {
   const f = await delegatedFixture();
-  const context = await createContext(f.config, { db: f.db, mailer: f.mailer });
+  const context = await createContext(f.config, { db: f.db, mailer: f.mailer, storage: f.bucket });
   const app = await buildApp(context);
   const requests: OutboundRequest[] = [];
   const transport: Transport = { async send(request) { requests.push(request); return respond(request); } };

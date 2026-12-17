@@ -16,11 +16,13 @@ import type { Route } from './+types/settings';
 import {
   AuditEntry,
   Credential,
+  Ok,
   Principal,
   Settings,
   listOf,
 } from '../../../shared/contracts';
-import { Changed, actionResult, api, formText, signedIn } from '../api';
+import { proposeTransfer } from '../../../shared/client';
+import { actionResult, api, browserApi, formText, session, signedIn } from '../api';
 import { Confirm, Copy, DateText, Detail, ErrorNotice, Operation, Page, Paging, Panel, saveFile, useTask } from '../components';
 import { useWorkspace } from './workspace';
 import { openedExport, rekeySharing } from '../keys';
@@ -65,9 +67,15 @@ export async function clientAction({ params, request }: Route.ClientActionArgs) 
       return redirect('/');
     } else if (intent === 'transfer') {
       const to = formText(form, 'to');
-      const contents = await rekeySharing(prefix + '/transfer-recipients?' + new URLSearchParams({ to }));
-      const changed = await api(prefix + '/transfer', { method: 'POST', body: { to, contents } }, Changed);
-      return redirect('id' in changed ? '/requests/' + changed.id : '/');
+      const account = await session();
+      const controlled = account.principals.some((p) => p.id === to && p.permissions.includes('create'));
+      if (controlled) {
+        const contents = await rekeySharing(prefix + '/transfer-recipients?' + new URLSearchParams({ to }));
+        await api(prefix + '/transfer', { method: 'POST', body: { to, contents } }, Ok);
+        return redirect('/');
+      }
+      const transfer = await proposeTransfer(browserApi, { kind: 'principal', targetId: params.owner, to });
+      return redirect('/transfers/' + transfer.id);
     } else if (intent === 'credential')
       await api(prefix + '/credentials/' + formText(form, 'credentialId'), { method: 'DELETE' });
     else if (intent === 'settings') {

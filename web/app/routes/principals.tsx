@@ -1,13 +1,13 @@
 import { Button } from '../components/ui/button';
 import { SelectItem } from '../components/ui/select';
 import { InputField, SelectField } from '../form-fields';
-import { Form, Link, redirect, useActionData, useLoaderData, useRouteLoaderData, useSearchParams } from 'react-router';
+import { Form, Link, useActionData, useLoaderData, useRouteLoaderData, useSearchParams } from 'react-router';
 import type { clientLoader as rootLoader } from '../root';
 import { useTranslation } from 'react-i18next';
 import type { Route } from './+types/principals';
-import { Principal, Relation, listOf } from '../../../shared/contracts';
+import { Ok, Principal, Relation, listOf } from '../../../shared/contracts';
 import { Reprotection } from '../../../shared/protocol';
-import { Changed, actionResult, api, errorCode, formText, session } from '../api';
+import { actionResult, api, errorCode, formText, session } from '../api';
 import { Copy, ErrorNotice, Notice, Page, Paging, Panel } from '../components';
 import { useWorkspace } from './workspace';
 import { requireKeys, resealNow } from '../keys';
@@ -52,8 +52,7 @@ export async function clientAction({ params, request }: Route.ClientActionArgs) 
       relation = formText(form, 'relation'),
       objectId = formText(form, 'objectId') || params.owner;
     const remove = formText(form, 'intent') === 'remove';
-    const changed = await api('/relations', { method: remove ? 'DELETE' : 'POST', body: { subjectId, relation, objectId } }, Changed);
-    if ('id' in changed) return redirect('/requests/' + changed.id);
+    await api('/relations', { method: remove ? 'DELETE' : 'POST', body: { subjectId, relation, objectId } }, Ok);
     const signedIn = (await session()).principal;
     if (!signedIn) return { ok: true };
     // The line is drawn. Sealing its items for the one let in needs the private key, which a passkey may first have to

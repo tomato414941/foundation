@@ -42,6 +42,7 @@ export class ConnectionOperations {
 
   async prepare(actor: Actor, id: string, resourceId: string, expectedRevision: number) {
     return this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [resourceId]);
       const { content } = await this.allowed(actor, resourceId, connection);
       const existing = await this.db.one<ConnectionOperation>('SELECT * FROM connection_operations WHERE id=$1', [id], connection);
@@ -74,14 +75,21 @@ export class ConnectionOperations {
   }
 
   async dispatch(actor: Actor, id: string, fence: string) {
-    const operation = await this.operation(actor, id, fence);
-    await this.allowed(actor, operation.resource_id);
-    const updated = await this.db.one<ConnectionOperation>(
-      "UPDATE connection_operations SET state='in_flight',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state='prepared' RETURNING *",
-      [id, fence],
-    );
-    if (!updated) fail(409, 'connection_uncertain', 'A dispatched token update must be reconciled before another request.');
-    return updated;
+    return this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
+      const operation = await this.operation(actor, id, fence, connection);
+      await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [operation.resource_id]);
+      const locked = await this.operation(actor, id, fence, connection);
+      const { content } = await this.allowed(actor, locked.resource_id, connection);
+      if (content.revision !== locked.expected_revision)
+        fail(409, 'changed', 'A token update must replace this revision of the connection.');
+      const updated = await this.db.one<ConnectionOperation>(
+        "UPDATE connection_operations SET state='in_flight',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state='prepared' RETURNING *",
+        [id, fence], connection,
+      );
+      if (!updated) fail(409, 'connection_uncertain', 'A dispatched token update must be reconciled before another request.');
+      return updated;
+    });
   }
 
   private async saveResult(actor: Actor, resource: ResourceRow, previous: SealedItemValue, content: SealedItemValue,
@@ -136,6 +144,7 @@ export class ConnectionOperations {
   async commit(actor: Actor, id: string, fence: string, input: SealedItemValue) {
     const content = SealedItem.parse(input);
     return this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
       const operation = await this.operation(actor, id, fence, connection);
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [operation.resource_id]);
       const locked = await this.operation(actor, id, fence, connection);
@@ -159,9 +168,14 @@ export class ConnectionOperations {
   }
 
   async uncertain(actor: Actor, id: string, fence: string) {
-    const operation = await this.operation(actor, id, fence);
     await this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
+      const operation = await this.operation(actor, id, fence, connection);
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [operation.resource_id]);
+      const locked = await this.operation(actor, id, fence, connection);
+      const { content } = await this.allowed(actor, locked.resource_id, connection);
+      if (content.revision !== locked.expected_revision)
+        fail(409, 'changed', 'A token update must replace this revision of the connection.');
       const changed = await connection.query(
         "UPDATE connection_operations SET state='uncertain',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state='in_flight' RETURNING id",
         [id, fence],
@@ -176,9 +190,16 @@ export class ConnectionOperations {
   // The service refused the update outright, as for a refresh token it no longer accepts: the update is over, and the
   // connection waits to be connected again.
   async refused(actor: Actor, id: string, fence: string) {
-    const operation = await this.operation(actor, id, fence);
     return this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
+      const operation = await this.operation(actor, id, fence, connection);
       await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [operation.resource_id]);
+      const locked = await this.operation(actor, id, fence, connection);
+      const { content } = await this.allowed(actor, locked.resource_id, connection);
+      if (locked.state !== 'in_flight' && locked.state !== 'uncertain')
+        fail(409, 'invalid_operation', 'Only an update sent to the service can be refused by it.');
+      if (content.revision !== locked.expected_revision)
+        fail(409, 'changed', 'A token update must replace this revision of the connection.');
       const updated = await this.db.one<ConnectionOperation>(
         "UPDATE connection_operations SET state='aborted',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state IN ('in_flight','uncertain') RETURNING *",
         [id, fence], connection);
@@ -190,13 +211,21 @@ export class ConnectionOperations {
   }
 
   async abort(actor: Actor, id: string, fence: string) {
-    await this.operation(actor, id, fence);
-    const updated = await this.db.one<ConnectionOperation>(
-      "UPDATE connection_operations SET state='aborted',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state='prepared' RETURNING *",
-      [id, fence],
-    );
-    if (!updated) fail(409, 'connection_uncertain', 'Check the provider state before resolving a dispatched update.');
-    return updated;
+    return this.db.transaction(async connection => {
+      await connection.query('SELECT pg_advisory_xact_lock_shared(736023743)');
+      const operation = await this.operation(actor, id, fence, connection);
+      await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [operation.resource_id]);
+      const locked = await this.operation(actor, id, fence, connection);
+      const { content } = await this.allowed(actor, locked.resource_id, connection);
+      if (content.revision !== locked.expected_revision)
+        fail(409, 'changed', 'A token update must replace this revision of the connection.');
+      const updated = await this.db.one<ConnectionOperation>(
+        "UPDATE connection_operations SET state='aborted',updated_at=now() WHERE id=$1 AND fence=$2::bigint AND state='prepared' RETURNING *",
+        [id, fence], connection,
+      );
+      if (!updated) fail(409, 'connection_uncertain', 'Check the provider state before resolving a dispatched update.');
+      return updated;
+    });
   }
 
   async state(actor: Actor, resourceId: string) {

@@ -8,6 +8,7 @@ export default [
   route('account', 'routes/account.tsx'),
   route('requests', 'routes/requests.tsx'),
   route('requests/:id', 'routes/request.tsx'),
+  route('transfers/:id', 'routes/transfer.tsx'),
   route('operations/:id', 'routes/operation.tsx'),
   route('devices/:id', 'routes/device.tsx'),
   route('services', 'routes/service-return.tsx'),

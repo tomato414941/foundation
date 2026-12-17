@@ -17,7 +17,6 @@ import { token } from './vault.js';
 import { verifiedRelease } from './release.js';
 import * as C from '../shared/contracts.js';
 import * as S from '../shared/session.js';
-import * as P from '../shared/protocol.js';
 import { SealedItem } from '../shared/custody.js';
 import { routesResources } from './routes-resources.js';
 import { routesCustody } from './routes-custody.js';
@@ -25,6 +24,7 @@ import { routesRequests } from './routes-requests.js';
 import { routesOperations } from './routes-operations.js';
 import { routesDevices } from './routes-devices.js';
 import { routesAccounts } from './routes-accounts.js';
+import { routesTransfers } from './routes-transfers.js';
 import { web } from './web.js';
 import { endpoints } from './endpoints.js';
 
@@ -444,21 +444,6 @@ export async function buildApp(context: Context) {
     (request) => relations.list(actor(request), request.query),
   );
   app.get(
-    '/api/principals/:id/transfer-recipients',
-    {
-      schema: {
-        params: C.IdParams,
-        querystring: z.object({ to: C.Id }),
-        response: { 200: C.listOf(P.KeySharingItem) },
-      },
-    },
-    async (request) => {
-      await authorization.requirePrincipal(actor(request), request.params.id, 'transfer');
-      await principals.get(request.query.to);
-      return principals.keySharing.plan(actor(request), request.params.id, request.query.to);
-    },
-  );
-  app.get(
     '/api/principals/:id/audit',
     { schema: { params: C.IdParams, querystring: C.PageQuery, response: { 200: C.listOf(C.AuditEntry) } } },
     async (request) => {
@@ -470,6 +455,7 @@ export async function buildApp(context: Context) {
   await routesResources(app, context);
   await routesCustody(app, context);
   await routesRequests(app, context);
+  await routesTransfers(app, context);
   await routesDevices(app, context);
   await routesAccounts(app, context);
   await web(app);

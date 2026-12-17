@@ -148,7 +148,6 @@ CREATE TABLE requests (
   owner_id uuid REFERENCES principals(id) ON DELETE CASCADE,
   message text NOT NULL DEFAULT '',
   operation_record text NOT NULL,
-  proposal jsonb,
   code_hash text,
   attempts integer NOT NULL DEFAULT 0,
   state text NOT NULL CHECK(state IN ('pending','approved','declined','withdrawn','expired')),
@@ -226,3 +225,31 @@ CREATE TABLE oauth_relays (
   expires_at timestamptz NOT NULL,
   received_at timestamptz
 );
+CREATE TABLE transfers (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('item', 'principal')),
+  resource_id uuid REFERENCES resources(id) ON DELETE CASCADE,
+  principal_id uuid REFERENCES principals(id) ON DELETE CASCADE,
+  from_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+  from_owner_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+  to_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+  state text NOT NULL CHECK (state IN ('pending', 'accepted', 'completed', 'declined', 'cancelled', 'expired')),
+  accepted_by uuid REFERENCES principals(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  accepted_at timestamptz,
+  completed_at timestamptz,
+  ended_at timestamptz,
+  CHECK ((kind = 'item' AND resource_id IS NOT NULL AND principal_id IS NULL)
+      OR (kind = 'principal' AND principal_id IS NOT NULL AND resource_id IS NULL))
+);
+CREATE UNIQUE INDEX transfers_active_resource
+  ON transfers (resource_id)
+  WHERE resource_id IS NOT NULL AND state IN ('pending', 'accepted');
+CREATE UNIQUE INDEX transfers_active_principal
+  ON transfers (principal_id)
+  WHERE principal_id IS NOT NULL AND state IN ('pending', 'accepted');
+CREATE INDEX transfers_from_state ON transfers (from_id, state);
+CREATE INDEX transfers_to_state ON transfers (to_id, state);
+CREATE INDEX transfers_from_owner_state ON transfers (from_owner_id, state);
+CREATE INDEX transfers_expires_at ON transfers (expires_at) WHERE state IN ('pending', 'accepted');

@@ -213,6 +213,13 @@ export class Contents {
     await connection.query('UPDATE value_contents SET resource_id=$1 WHERE id=ANY($2::uuid[])', [itemId, ids]);
     await connection.query('UPDATE value_contents SET resource_id=NULL WHERE resource_id=$1 AND NOT id=ANY($2::uuid[])', [itemId, ids]);
   }
+  async releaseReplacements(itemId: string, connection: Queryable) {
+    await connection.query(
+      `UPDATE value_contents SET released_at=now() WHERE ${pending}
+       AND replaces_id IN (SELECT id FROM value_contents WHERE resource_id=$1)`,
+      [itemId],
+    );
+  }
   async collect() {
     if (!this.store.enabled) return;
     await this.db.pool.query(`WITH expired AS (SELECT id FROM value_contents WHERE ${pending} AND ${expired}

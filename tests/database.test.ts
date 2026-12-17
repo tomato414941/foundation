@@ -36,6 +36,7 @@ test('移行で過去の依頼と実行結果を保ち、確認待ちの単独�
   const single = operation('Pending project');
   const fingerprint = await hash({ operations: [single], to, message: '', expiresInMinutes: 30, invitation: false });
   await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='018-single-request-operation';
+    ALTER TABLE requests ADD COLUMN IF NOT EXISTS proposal jsonb;
     ALTER TABLE requests RENAME COLUMN operation_record TO record;
     ALTER TABLE operations DROP CONSTRAINT operations_request_id_key, ADD COLUMN position integer;
     ALTER TABLE operations ADD UNIQUE(request_id,position)`);
@@ -151,12 +152,11 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
     const metadata = part === 'connection' ? heldLegacy : registered;
     const input = { id: item.id, to, version: current.version, content: { revision: resealed.revision, updatedAt: resealed.updatedAt,
       metadata, sealed: resealed.values[0]!.sealed } };
-    const proposal = { kind: 'transfer', itemId: item.id, to };
     const operation = { name: 'resource.transfer', input, inputs: [] };
     const record = await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id);
-    await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at,answered_at,answered_by)
-      VALUES($1,$2,$3,$3,$4,$5,$6,now()+interval '1 day',CASE WHEN $4='approved' THEN now() END,
-        CASE WHEN $4='approved' THEN $3::uuid END)`, [id, owner.actor.id, to, state, record, proposal]);
+    await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at,answered_at,answered_by)
+      VALUES($1,$2,$3,$3,$4,$5,now()+interval '1 day',CASE WHEN $4='approved' THEN now() END,
+        CASE WHEN $4='approved' THEN $3::uuid END)`, [id, owner.actor.id, to, state, record]);
     if (state === 'approved') {
       const operationId = randomUUID(), snapshot = { actor: { ...owner.actor, agreedBy: to, approvalId: id }, input,
         result: null, proof: null, continuation: null, inFlight: false, submission: null };
@@ -230,15 +230,10 @@ test('接続とアプリをアイテムに移行しても、元の名前と暗�
     { ...shown, id: first.id, kind: 'item', name: 'Account', data: { kind: 'connection', values: tokens,
       connection: { ...held, account: 'person@example.test', methodName: 'Provider', fields: {}, settings: [], services: [] } } },
   ]);
-  await c.operations.runApprovedPending();
-  for (const { id, itemId, part, state } of transfers) {
-    const request = state === 'pending' ? await c.requests.approve(receiver.actor, id) : await c.requests.get(receiver.actor, id);
-    assert.equal(request.state, 'approved');
-    assert.equal(request.performed?.state, 'succeeded');
-    assert.equal((await c.resources.get(itemId)).owner_id, to);
-    const { content } = await c.custody.read(receiver.actor, itemId);
-    assert.equal(decode(await openValue(content, part, receiver.keys.privateKey, receiver.keys.publicKey)),
-      part === 'connection' ? 'second-tokens' : 'client-secret');
+  for (const { id, part } of transfers) {
+    const row = await f.db.one<{ operation_record: string }>('SELECT operation_record FROM requests WHERE id=$1', [id]);
+    const opened = await f.vault.decrypt<{ operation: { input: { content?: { metadata: { kind: string } } } } }>(row!.operation_record, 'request:' + id);
+    assert.equal(opened.operation.input.content?.metadata.kind, part);
   }
 });
 
@@ -283,10 +278,9 @@ test('入力した値を1つの文書として持つアイテムや、それを�
     { values: [{ name: 'token', hidden: true, bytes: 0 }], method: 'openai:api_key' }]);
   const id = randomUUID(), operation = { name: 'resource.transfer', inputs: [], input: { id: kept.id, to: receiver.actor.id, version: 1,
     content: { revision: 2, updatedAt: new Date().toISOString(), metadata: document, values: [] } } };
-  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at)
-    VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`, [id, owner.actor.id, receiver.actor.id,
-    await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id),
-    { kind: 'transfer', itemId: kept.id, to: receiver.actor.id }]);
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at)
+    VALUES($1,$2,$3,$3,'pending',$4,now()+interval '1 day')`, [id, owner.actor.id, receiver.actor.id,
+    await f.vault.encrypt({ creatorActor: owner.actor, operation, submission: null }, 'request:' + id)]);
   await assert.rejects(f.db.migrate(f.config, f.bucket), new RegExp('request ' + id));
   assert.equal(await applied(), false);
   await f.db.pool.query("UPDATE requests SET state='withdrawn' WHERE id=$1", [id]);
@@ -374,11 +368,10 @@ test('移行でアイテムを値・入力した接続・管理する接続・�
     [{ publicKey: receiver.keys.publicKey }], 2);
   const transferLegacy = { id: entered.id, to: receiver.actor.id, version: entered.version,
     content: { ...transferResealed, metadata: { values: enteredValues, method: 'openai:api_key' } } };
-  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at)
-    VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`, [transferId, owner.actor.id, receiver.actor.id,
+  await f.db.pool.query(`INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,expires_at)
+    VALUES($1,$2,$3,$3,'pending',$4,now()+interval '1 day')`, [transferId, owner.actor.id, receiver.actor.id,
     await f.vault.encrypt({ creatorActor: owner.actor, submission: null,
-      operation: { name: 'resource.transfer', input: transferLegacy, inputs: [] } }, 'request:' + transferId),
-    { kind: 'transfer', itemId: entered.id, to: receiver.actor.id }]);
+      operation: { name: 'resource.transfer', input: transferLegacy, inputs: [] } }, 'request:' + transferId)]);
   const now = new Date().toISOString();
   const baseView = { ownerId: owner.actor.id, kind: 'item', version: 1, createdAt: now, updatedAt: now, permissions: ['read'] };
   const opIds = { plain: randomUUID(), entered: randomUUID(), managed: randomUUID(), app: randomUUID(),
@@ -457,12 +450,12 @@ test('移行でアイテムを値・入力した接続・管理する接続・�
   assert.deepEqual((await c.operations.get(owner.actor, opIds.connectedManaged)).result,
     { kind: 'connected', id: managed.id, metadata: { kind: 'managed', ...heldLegacy } });
 
-  // Pending transfer request carrying an entered connection succeeds when approved.
-  const approved = await c.requests.approve(receiver.actor, transferId);
-  assert.equal(approved.performed?.state, 'succeeded');
-  assert.equal((await c.resources.get(entered.id)).owner_id, receiver.actor.id);
-  const transferred = await c.custody.read(receiver.actor, entered.id);
-  assert.equal(decode(await openValue(transferred.content, 'token', receiver.keys.privateKey, receiver.keys.publicKey)), 'plain-secret');
+  // Pending transfer request carrying an entered connection is upgraded to discriminated metadata shape.
+  const upgradedReq = await f.db.one<{ operation_record: string }>('SELECT operation_record FROM requests WHERE id=$1', [transferId]);
+  const openedReq = await f.vault.decrypt<{ operation: { input: { content?: { metadata: { kind: string; connection?: { kind: string } } } } } }>(
+    upgradedReq!.operation_record, 'request:' + transferId);
+  assert.equal(openedReq.operation.input.content?.metadata.kind, 'connection');
+  assert.equal(openedReq.operation.input.content?.metadata.connection?.kind, 'entered');
 
   // Uniqueness: duplicate connection names are allowed; plain values and applications remain unique in their own namespaces.
   await f.resources.insert(owner.actor.id, 'item', 'OAuth', { kind: 'connection', values: [{ name: 'token', hidden: true, bytes: 0 }],
@@ -594,4 +587,65 @@ test('029 は対象に合わない関係があると移行を止め、移行後�
   assert.equal((await f.db.pool.query('SELECT * FROM relations')).rowCount, 2);
   await assert.rejects(insert('reader', owner.actor.id, null), invalid);
   await assert.rejects(insert('member', null, file.id), invalid);
+});
+
+test('030 は transfers テーブルを作り、requests.proposal を消し、旧移管依頼と履歴から暗号文と agreedBy を除去する', async t => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.person('Owner'), receiver = await f.person('Receiver');
+  const file = await f.keep(owner.actor, owner.actor.id, 'Note', 'secret');
+  const applied = async () => !!await f.db.one("SELECT 1 FROM schema_migrations WHERE name='030-transfers'");
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='030-transfers';
+    DROP TABLE IF EXISTS transfers;
+    ALTER TABLE requests ADD COLUMN IF NOT EXISTS proposal jsonb`);
+
+  const reqId = randomUUID(), opId = randomUUID();
+  const reqRecord = await f.vault.encrypt({
+    creatorActor: { ...owner.actor, agreedBy: receiver.actor.id },
+    operation: { name: 'resource.transfer', input: { id: file.id, to: receiver.actor.id, version: 1, content: { secret: 'cipher' } }, inputs: [] },
+    submission: null,
+  }, 'request:' + reqId);
+  await f.db.pool.query(
+    `INSERT INTO requests(id,from_id,to_id,owner_id,state,operation_record,proposal,expires_at)
+     VALUES($1,$2,$3,$3,'pending',$4,$5,now()+interval '1 day')`,
+    [reqId, owner.actor.id, receiver.actor.id, reqRecord, { kind: 'transfer', itemId: file.id, to: receiver.actor.id }],
+  );
+  const opRecord = await f.vault.encrypt({
+    actor: { ...owner.actor, agreedBy: receiver.actor.id },
+    input: { id: file.id, to: receiver.actor.id, version: 1, content: { secret: 'cipher' } },
+    result: { ok: true }, proof: null, continuation: null, inFlight: false, submission: null,
+  }, 'operation:' + opId);
+  await f.db.pool.query(
+    `INSERT INTO operations(id,request_id,owner_id,actor_id,name,state,record)
+     VALUES($1,$2,$3,$3,'resource.transfer','succeeded',$4)`,
+    [opId, reqId, owner.actor.id, opRecord],
+  );
+
+  await f.db.migrate(f.config, f.bucket);
+  await f.db.migrate(f.config, f.bucket);
+  assert.equal(await applied(), true);
+
+  // requests.proposal column is gone.
+  const propCol = await f.db.one("SELECT 1 FROM information_schema.columns WHERE table_name='requests' AND column_name='proposal'");
+  assert.equal(propCol, undefined);
+
+  // Pending transfer request is expired and scrubbed.
+  const reqRow = await f.db.one<{ state: string; operation_record: string }>('SELECT state, operation_record FROM requests WHERE id=$1', [reqId]);
+  assert.equal(reqRow?.state, 'expired');
+  const reqDecrypted = await f.vault.decrypt<{ creatorActor: Record<string, unknown>; operation: { input: Record<string, unknown> } }>(
+    reqRow!.operation_record, 'request:' + reqId);
+  assert.equal('agreedBy' in reqDecrypted.creatorActor, false);
+  assert.equal('content' in reqDecrypted.operation.input, false);
+
+  // Historical transfer operation is scrubbed and still readable via Operations.get().
+  const opRow = await f.db.one<{ record: string }>('SELECT record FROM operations WHERE id=$1', [opId]);
+  const opDecrypted = await f.vault.decrypt<{ actor: Record<string, unknown>; input: Record<string, unknown> }>(
+    opRow!.record, 'operation:' + opId);
+  assert.equal('agreedBy' in opDecrypted.actor, false);
+  assert.equal('content' in opDecrypted.input, false);
+
+  const c = await createContext(f.config, { db: f.db });
+  const viewed = await c.operations.get(owner.actor, opId);
+  assert.equal(viewed.name, 'resource.transfer');
+  assert.equal(viewed.state, 'succeeded');
 });

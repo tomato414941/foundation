@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, Invocation, Json, JsonObject, Name, Operation as RequestedOperation, OperationTitle, Principal, Proposal, Time, ValueName,
+import { Id, Invocation, Json, JsonObject, Name, Operation as RequestedOperation, OperationTitle, Principal, Time, ValueName,
   distinctNames } from './contracts.js';
 
 export { Invocation } from './contracts.js';
@@ -53,7 +53,7 @@ const Named = Principal.pick({ id: true, name: true });
 export const RequestState = z.enum(['pending', 'approved', 'declined', 'withdrawn', 'expired']);
 export const RequestView = z.object({
   id: Id, from: Named, to: Named.nullable(), message: z.string(),
-  operation: DisplayedOperation, proposal: Proposal.nullable(),
+  operation: DisplayedOperation,
   state: RequestState, createdAt: Time, expiresAt: Time, answeredAt: Time.nullable(),
   performed: z.object({ id: Id, state: OperationState }).strict().nullable(),
   url: z.url(), code: z.string().optional(), returnUrl: z.url().nullable(), refreshUrl: z.url().nullable(),

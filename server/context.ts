@@ -22,6 +22,7 @@ import { ConnectionOperations } from './connection-operations.js';
 import { OAuthRelays } from './oauth-relays.js';
 import { builtinDefinitions } from './builtin-definitions.js';
 import { Operations } from './operations.js';
+import { Transfers } from './transfers.js';
 
 export interface Dependencies {
   db?: Database;
@@ -51,11 +52,9 @@ export async function createContext(config: Configuration, deps: Dependencies = 
   const integrations = new Integrations(db, authorization, config.origin);
   const definitions = builtinDefinitions({ authorization, principals, relations, resources, catalog,
     integrations, custody });
-  // Each side of a change that needs another's agreement reaches the other: an operation asks through a request, and an
-  // approved request makes its operation.
-  let requests: Requests;
-  const operations = new Operations(db, vault, authorization, definitions, principals, config.origin, () => requests);
-  requests = new Requests(db, vault, authorization, definitions, principals, audit, config.origin, operations);
+  const operations = new Operations(db, vault, authorization, definitions, principals, config.origin);
+  const requests = new Requests(db, vault, authorization, definitions, principals, audit, config.origin, operations);
+  const transfers = new Transfers(db, authorization, principals, resources, custody, relations, audit, config.origin);
   const context = {
     config,
     db,
@@ -72,6 +71,7 @@ export async function createContext(config: Configuration, deps: Dependencies = 
     contents,
     integrations,
     requests,
+    transfers,
     definitions,
     operations,
     devices,

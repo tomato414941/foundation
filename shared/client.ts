@@ -1,16 +1,16 @@
 import { z } from 'zod';
 import type { JWK } from 'jose';
-import { RequestView } from './operations.js';
-import { ApplicationMetadata, CatalogMethod, ConnectionMetadata, Id, ItemData, Recipient, Resource, applicationValue, connectionValue,
-  listOf } from './contracts.js';
-import type { ItemMetadata, MethodDescription, PublicEncryptionKey, ResourceView } from './contracts.js';
+import { ApplicationMetadata, CatalogMethod, ConnectionMetadata, Id, ItemData, Recipient, Resource, TransferView,
+  applicationValue, connectionValue, listOf } from './contracts.js';
+import type { ItemMetadata, MethodDescription, PublicEncryptionKey, ResourceView, TransferCreateInput,
+  TransferRecordView } from './contracts.js';
 import { catalogDefinition } from './connection-methods.js';
 import { AppMaterial, fieldConnection, fieldValues, openConnection } from './connections.js';
 import type { ConnectionState } from './connections.js';
 import type { ConnectionLabels } from './connections.js';
 import { contentLimit, keptValue, openPieces, openValue, resealItem, sealValues, sealedFor, segmentsFor } from './custody.js';
 import type { SealedItemValue, SegmentReader, ValueSealing } from './custody.js';
-import { KeySharingItem, ProtectedRead, Reprotection } from './protocol.js';
+import { KeySharingItem, ProtectedRead, Reprotection, TransferCompleteResult, TransferRecipients } from './protocol.js';
 import type { ProtectedWrite } from './protocol.js';
 import { base64url, decode, encode, encryptSegment, newContentKey, segmentBytes } from './encryption.js';
 
@@ -38,13 +38,9 @@ const transient = (error: unknown) => !(error && typeof error === 'object' && 's
   error.status >= 400 && error.status < 500 && error.status !== 429);
 const errorIs = (error: unknown, ...codes: Array<string | number>) => !!error && typeof error === 'object' &&
   (('code' in error && codes.includes(String(error.code))) || ('status' in error && codes.includes(Number(error.status))));
-// What holds nothing sealed uses the same transfer operation without opening this device's private key.
-export async function transferResource(api: JsonApi, id: string, to: string, open: () => CustodyClient | Promise<CustodyClient>) {
-  Id.parse(to);
-  const resource = await api.json('/api/resources/' + Id.parse(id), {}, Resource);
-  if (resource.kind === 'item') return (await open()).transferProtected(resource, to);
-  return api.json('/api/resources/' + id + '/transfer', { method: 'POST', body: { to, version: resource.version } },
-    z.union([Resource, RequestView]));
+// Proposes a cross-party transfer without sending any sealed ciphertext.
+export async function proposeTransfer(api: JsonApi, input: TransferCreateInput): Promise<TransferRecordView> {
+  return api.json('/api/transfers', { method: 'POST', body: input }, TransferView);
 }
 // What is kept beside an item's sealed values: each value, a hidden one by its size, and the connection it holds or the
 // application it is.
@@ -248,19 +244,37 @@ export class CustodyClient {
       }
     }
   }
-  // Passes the item on, sealed for whoever uses what the new owner holds. Foundation keeps its current owner and content
-  // until the new owner accepts it.
-  async transferProtected(resource: ResourceView, to: string) {
-    const path = '/api/resources/' + resource.id + '/transfer';
+  // Transfers an item immediately between principals controlled by this actor.
+  async transferItemSameController(resource: ResourceView, to: string) {
+    Id.parse(to);
+    const path = '/api/resources/' + Id.parse(resource.id) + '/transfer';
     const previous = await this.read(resource.id);
     if (previous.version !== resource.version)
       throw new ClientFailure('changed', 'This item changed. Reload it before transferring it.');
     for (let attempt = 1; ; attempt++) {
-      const recipients = (await this.api.json(path + '-recipients?to=' + encodeURIComponent(to), {}, listOf(Recipient))).items;
+      const recipients = (await this.api.json('/api/principals/' + encodeURIComponent(to) + '/recipients', {}, listOf(Recipient))).items;
       const content = await this.reseal(previous.content, recipients);
       try {
-        return await this.api.json(path, { method: 'POST', body: { to, content, version: previous.version } },
-          z.union([Resource, RequestView]));
+        return await this.api.json(path, { method: 'POST', body: { to, content, version: previous.version } }, Resource);
+      } catch (error) {
+        if (attempt < 3 && errorIs(error, 'recipients_changed')) continue;
+        throw error;
+      }
+    }
+  }
+  // Completes an accepted cross-party transfer by fetching post-transfer recipients, re-sealing on device, and finalizing.
+  async completeTransfer(transfer: TransferRecordView) {
+    const id = Id.parse(transfer.id);
+    for (let attempt = 1; ; attempt++) {
+      const plan = await this.api.json('/api/transfers/' + id + '/recipients', {}, TransferRecipients);
+      const body = plan.kind === 'item'
+        ? await (async () => {
+          const current = await this.read(transfer.target.id);
+          return { kind: 'item' as const, version: current.version, content: await this.reseal(current.content, plan.recipients) };
+        })()
+        : { kind: 'principal' as const, contents: await this.sharing(plan.items) };
+      try {
+        return await this.api.json('/api/transfers/' + id + '/complete', { method: 'POST', body }, TransferCompleteResult);
       } catch (error) {
         if (attempt < 3 && errorIs(error, 'recipients_changed')) continue;
         throw error;

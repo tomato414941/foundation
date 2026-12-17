@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import * as C from '../../shared/contracts.js';
-import * as P from '../../shared/protocol.js';
 import { DefinitionRegistry } from '../definitions.js';
 import type { OperationServices } from '../builtin-definitions.js';
 import { bodyObject, idInput, withId, ok } from './support.js';
@@ -40,12 +39,6 @@ export function definePrincipals(definitions: DefinitionRegistry, services: Pick
   for (const [name, method] of [['relation.draw', 'POST'], ['relation.erase', 'DELETE']] as const)
     bind({ name, method, path: '/api/relations', schema: { body: line,
       response: { 200: C.Ok } }, input: (_params, body) => body });
-  const transfer = idInput.extend({ to: C.Id, contents: P.KeyUpdates.optional() });
-  definitions.define('principal.transfer', transfer, ['プリンシパルを譲る', 'Transfer a principal'], async (who, input) => {
-    await principals.get(input.id); await relations.transfer(who, input.id, input.to, input.contents); return ok();
-  });
-  bind({ name: 'principal.transfer', method: 'POST', path: '/api/principals/:id/transfer', bodyLimit: 32 * 1024 * 1024,
-    schema: { params: C.IdParams, body: transfer.omit({ id: true }), response: { 200: C.Ok } }, input: withId });
   definitions.define('settings.update', z.object({ id: C.Id, settings: C.Settings }).strict(), ['連携設定を変更する', 'Change integration settings'],
     (who, input) => integrations.set(who, input.id, input.settings));
   bind({ name: 'settings.update', method: 'PUT', path: '/api/principals/:id/settings', schema: { params: C.IdParams,

@@ -1,7 +1,7 @@
 import type { Database, Queryable } from './database.js';
 import { iso } from './database.js';
 import type { Actor, Authorization, Target } from './authorization.js';
-import { SCHEMA, createPermission, objectOf, principal, reaches } from './authorization.js';
+import { SCHEMA, objectOf, principal, reaches } from './authorization.js';
 import type { Audit } from './audit.js';
 import type { Principals } from './principals.js';
 import type { Resources, ResourceRow } from './resources.js';
@@ -24,24 +24,6 @@ interface LineRow {
 // Relations recorded where they are decided, never drawn: whom something belongs to comes of making, approving and
 // passing it on, and a principal is its own self.
 const RECORDED = new Set(['owner', 'self']);
-// A change one side has agreed to and the other is asked: something passed on.
-export type Proposed = { kind: 'transfer'; itemId: string; to: string };
-// One side of a change: every permission agreeing takes there, and whom to ask when the actor does not hold them.
-// Null where it cannot be asked: what is given there is given only by one who holds it.
-interface Side {
-  needs: Array<[Target, string]>;
-  ask: string | null;
-}
-// A change made on one side that waits on the other: it goes to that side as a request, and is made once it agrees.
-export class AgreementNeeded extends Error {
-  constructor(
-    readonly to: string,
-    readonly proposed: Proposed,
-  ) {
-    super('agreement_needed');
-  }
-}
-const agreed = (actor: Actor): Record<string, string> => (actor.agreedBy ? { agreedBy: actor.agreedBy } : {});
 const cursor = (row: LineRow) =>
   Buffer.from(JSON.stringify([iso(row.created_at), row.subject_id, row.relation, row.object_id])).toString('base64url');
 
@@ -81,48 +63,17 @@ export class Relations {
   private ledger(target: Target & { ownerId: string | null }) {
     return 'kind' in target ? target.owner_id : target.id;
   }
-  // What drawing a line takes. A line passes on what its object holds: sharing there, and every permission it passes on.
-  private drawing(object: Target, line: Line): Side[] {
-    const passed = ['share', ...reaches(objectOf(object).type, line.relation)];
-    return [{ needs: passed.map((name): [Target, string] => [object, name]), ask: null }];
-  }
-  // What passing a principal or a thing to a new owner takes: one who may pass it on gives it, and the new owner takes it
-  // on by one who could make such a thing there.
-  handing(item: Target, to: string): Side[] {
-    return [
-      { needs: [[item, 'transfer']], ask: null },
-      { needs: [[principal(to), 'kind' in item ? createPermission(item.kind) : 'create']], ask: to },
-    ];
-  }
-  // Whether every side of a change agrees: the actor for what it holds, and for the other side whoever agreed to the
-  // request the change is made under. When the actor holds one side of a proposed change and the other can be asked,
-  // the change goes there.
-  async agree(actor: Actor, proposed: Proposed | null, sides: Side[], connection: Queryable = this.db.pool) {
-    await this.authorization.active(actor, connection);
-    const parties = [actor.id, ...(actor.agreedBy ? [actor.agreedBy] : [])];
-    const holds = async (party: string, side: Side) => {
-      for (const [target, name] of side.needs)
-        if (!(await this.authorization.holds(party, target, name, connection))) return false;
-      return true;
-    };
-    const missing: Side[] = [];
-    for (const side of sides) {
-      let held = false;
-      for (const party of parties) held ||= await holds(party, side);
-      if (!held) missing.push(side);
-    }
-    if (!missing.length) return;
-    const ask = missing[0]!.ask;
-    if (missing.length === sides.length || missing.length > 1 || !ask || !proposed || actor.approvalId || actor.agreedBy)
-      fail(403, 'forbidden', 'You do not have permission to perform this action.');
-    throw new AgreementNeeded(ask, proposed);
-  }
   async requireDraw(actor: Actor, line: Line, connection: Queryable) {
     if (line.subjectId === line.objectId) fail(400, 'invalid_relation', 'Choose a different principal.');
+    await this.authorization.active(actor, connection);
     await this.principals.get(line.subjectId, connection);
     const object = await this.target(line.objectId, connection);
     this.drawable(object, line.relation);
-    await this.agree(actor, null, this.drawing(object, line), connection);
+    const passed = ['share', ...reaches(objectOf(object).type, line.relation)];
+    for (const name of passed) {
+      if (!(await this.authorization.holds(actor.id, object, name, connection)))
+        fail(403, 'forbidden', 'You do not have permission to perform this action.');
+    }
     return object;
   }
   async draw(actor: Actor, line: Line, transaction?: Queryable) {
@@ -137,7 +88,7 @@ export class Relations {
         [line.subjectId, line.relation, line.objectId],
       );
       await this.audit.record(this.ledger(object), actor.id, 'relation.add', line.objectId,
-        { subjectId: line.subjectId, relation: line.relation, ...agreed(actor) }, connection);
+        { subjectId: line.subjectId, relation: line.relation }, connection);
     };
     return transaction ? add(transaction) : this.db.transaction(add);
   }
@@ -157,38 +108,40 @@ export class Relations {
     };
     return transaction ? remove(transaction) : this.db.transaction(remove);
   }
-  // Items carry sealed content that must be re-sealed for the new owner's recipients before transferring.
-  async transferResource(actor: Actor, id: string, to: string, version: number): Promise<never> {
-    return this.db.transaction(async connection => {
+  // Passes a principal to a new owner. What the principal's keys protect, here and below it, is sealed again
+  // for whoever then acts as it.
+  async transfer(actor: Actor, id: string, to: string, contents: KeyUpdates = {},
+    options: { transaction?: Queryable; transferId?: string; acceptedBy?: string } = {}) {
+    const run = async (connection: Queryable) => {
       await connection.query('SELECT pg_advisory_xact_lock(736023743)');
-      await connection.query('SELECT id FROM resources WHERE id=$1 FOR UPDATE', [id]);
-      const row = await this.resources.get(id, connection);
-      await this.authorization.requireResource(actor, row, 'transfer', connection);
-      if (row.version !== version) fail(409, 'changed', 'This item changed. Reload it before transferring it.');
+      await this.authorization.active(actor, connection);
+      const locked = await this.db.one<{ id: string; owner_id: string | null }>(
+        'SELECT id,owner_id FROM principals WHERE id=$1 FOR UPDATE', [id], connection);
+      if (!locked) fail(404, 'not_found', 'This principal does not exist.');
       await this.principals.get(to, connection);
-      fail(409, 'rekey_required', 'Seal this item on your device for whoever uses what the new owner holds, then submit to, version, and content to this endpoint.', {
-        content: { method: 'GET', path: '/api/resources/' + id + '/custody' },
-        recipients: { method: 'GET', path: '/api/resources/' + id + '/transfer-recipients?to=' + to },
-        submit: { method: 'POST', path: '/api/resources/' + id + '/transfer', fields: ['to', 'version', 'content'] },
-      });
-    });
-  }
-  // Passes a principal or a thing to a new owner. What a principal's keys protect, here and below it, is sealed again
-  // for whoever then acts as it; a thing a key protects is passed on by sealing it for its new owner instead.
-  async transfer(actor: Actor, id: string, to: string, contents: KeyUpdates = {}) {
-    const item = await this.target(id);
-    if ('kind' in item) return this.transferResource(actor, id, to, (await this.resources.get(id)).version);
-    await this.principals.get(to);
-    await this.agree(actor, { kind: 'transfer', itemId: id, to }, this.handing(item, to));
-    await this.db.transaction(async (connection) => {
-      await connection.query('SELECT pg_advisory_xact_lock(736023743)');
+      await this.authorization.requirePrincipal(actor, id, 'transfer', connection);
+      if (!locked.owner_id) fail(400, 'invalid_target', 'This principal has no owner to transfer.');
+      if (to === locked.owner_id) fail(400, 'same_owner', 'This principal already belongs to that owner.');
+      if (to === id) fail(400, 'invalid_target', 'Choose a different principal.');
       if (await this.authorization.holds(id, principal(to), 'stands', connection))
         fail(409, 'relation_cycle', 'This transfer would create an ownership cycle.');
-      await connection.query('SELECT id FROM principals WHERE id=$1 FOR UPDATE', [id]);
+      if (!options.transferId) {
+        if (!await this.authorization.holds(actor.id, principal(to), 'stands', connection))
+          fail(403, 'forbidden', 'Use a transfer proposal to transfer a principal to another owner.');
+      } else {
+        if (!await this.authorization.holds(to, principal(id), 'stands', connection))
+          fail(409, 'member_required', 'The new owner must already be a member of this principal.');
+      }
       await this.principals.keySharing.apply(actor, id, to, contents, connection);
       await connection.query('UPDATE principals SET owner_id=$2 WHERE id=$1', [id, to]);
-      await this.audit.record(id, actor.id, 'principal.transfer', to, agreed(actor), connection);
-    });
+      const meta: Record<string, string> = {
+        ...(options.transferId ? { transferId: options.transferId } : {}),
+        ...(options.acceptedBy ? { acceptedBy: options.acceptedBy } : {}),
+      };
+      await this.audit.record(id, actor.id, 'principal.transfer', to, { from: locked.owner_id, ...meta }, connection);
+      await this.audit.record(to, actor.id, 'principal.receive', id, { from: locked.owner_id, ...meta }, connection);
+    };
+    return options.transaction ? run(options.transaction) : this.db.transaction(run);
   }
   // The lines onto an object, or from a subject, oldest first, of one relation or onto one type of object if asked: for
   // one who may share there. Whom each principal and thing belongs to is among them, since what an owner may do there
@@ -259,7 +212,7 @@ export class Relations {
       "SELECT subject_id FROM relations WHERE resource_id=$1 AND relation='revealer'", [item.id], connection)).map(row => row.subject_id));
     for (const id of wanted) if (!current.has(id)) {
       await connection.query("INSERT INTO relations(subject_id,relation,resource_id) VALUES($1,'revealer',$2) ON CONFLICT DO NOTHING", [id, item.id]);
-      await this.audit.record(item.owner_id, actor.id, 'relation.add', item.id, { subjectId: id, relation: 'revealer', ...agreed(actor) }, connection);
+      await this.audit.record(item.owner_id, actor.id, 'relation.add', item.id, { subjectId: id, relation: 'revealer' }, connection);
     }
     for (const id of current) if (!wanted.has(id)) {
       await connection.query("DELETE FROM relations WHERE subject_id=$1 AND relation='revealer' AND resource_id=$2", [id, item.id]);

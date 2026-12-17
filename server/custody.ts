@@ -1,8 +1,11 @@
 import type { Actor, Change } from './authorization.js';
+import { principal } from './authorization.js';
 import type { Queryable } from './database.js';
 import type { Resources, ResourceRow } from './resources.js';
+import { managedConnectionOf } from './resources.js';
 import { SealedItem, carriedBytes, contentLimit, sealedBytes } from '../shared/custody.js';
 import type { SealedItemValue } from '../shared/custody.js';
+import { canonical } from '../shared/digest.js';
 import type { ItemMetadata, JsonValue, PublicEncryptionKey } from '../shared/contracts.js';
 import { ItemData } from '../shared/contracts.js';
 import { thumbprint } from '../shared/encryption.js';
@@ -153,6 +156,70 @@ export class Custody {
     if (!await this.sealedFor(content, recipients))
       fail(409, 'recipients_changed', 'Seal this item for everyone who may open it now, as its recipients list them.');
   }
+  // Ensures a transfer or re-key only re-wraps encryption keys without altering metadata, names, or ciphertext.
+  requireEnvelopeOnly(previous: SealedItemValue, next: SealedItemValue) {
+    if (canonical(previous.metadata) !== canonical(next.metadata) || previous.values.length !== next.values.length)
+      fail(400, 'content_changed', 'Transfer may only re-wrap encryption keys.');
+    for (let index = 0; index < previous.values.length; index++) {
+      const prev = previous.values[index]!, curr = next.values[index]!;
+      if (prev.name !== curr.name)
+        fail(400, 'content_changed', 'Transfer may only re-wrap encryption keys.');
+      const a = prev.sealed, b = curr.sealed;
+      if ('ciphertext' in a && 'ciphertext' in b) {
+        if (a.protected !== b.protected || a.iv !== b.iv || a.ciphertext !== b.ciphertext || a.tag !== b.tag || (a.aad ?? null) !== (b.aad ?? null))
+          fail(400, 'content_changed', 'Transfer may only re-wrap encryption keys.');
+      } else if ('content' in a && 'content' in b) {
+        if (a.iv !== b.iv || a.content.id !== b.content.id || a.content.segments !== b.content.segments)
+          fail(400, 'content_changed', 'Transfer may only re-wrap encryption keys.');
+      } else {
+        fail(400, 'content_changed', 'Transfer may only re-wrap encryption keys.');
+      }
+    }
+  }
+  // Checks whether an item can be transferred to `to` (both at proposal time and at finalization).
+  async checkTransferEligibility(current: ResourceRow, to: string, recipients: Recipient[], connection: Queryable,
+    options: { crossParty?: boolean } = {}) {
+    if (to === current.owner_id)
+      fail(400, 'same_owner', 'This item already belongs to that principal.');
+    if (!recipients.length)
+      fail(409, 'encryption_key_required', 'The new owner needs an encryption key before receiving this item.');
+    const managed = managedConnectionOf(current);
+    if (managed) {
+      if (options.crossParty)
+        fail(400, 'managed_connection_transfer_forbidden', 'Managed connections cannot be transferred to another owner.');
+      if (managed.state !== 'ready')
+        fail(409, 'reconnect_required', 'Reconnect this service before transferring the connection.');
+      const pending = await this.resources.db.one<{ id: string }>(
+        "SELECT id FROM connection_operations WHERE resource_id=$1 AND state IN ('prepared','in_flight','uncertain')",
+        [current.id], connection);
+      if (pending)
+        fail(409, 'connection_busy', 'Resolve the current token update before transferring this connection.');
+      if (typeof managed.appId === 'string' && managed.appId) {
+        const appRow = await this.resources.get(managed.appId, connection);
+        const appContent = await this.get(managed.appId, connection);
+        const appKids = new Set(appContent.values.flatMap(value => value.sealed.recipients.map(r => r.header.kid)));
+        for (const recipient of recipients) {
+          const canReveal = await this.resources.authorization.holds(recipient.id, appRow, 'reveal', connection);
+          const kid = await thumbprint(recipient.publicKey);
+          if (!canReveal || !appKids.has(kid))
+            fail(409, 'application_access_required', 'Destination holders must have access to the connection application.');
+        }
+      }
+    }
+    if (current.data.kind === 'application') {
+      const referencing = await this.resources.db.all<ResourceRow>(
+        `SELECT r.* FROM resource_references ref JOIN resources r ON r.id=ref.resource_id WHERE ref.referenced_id=$1`,
+        [current.id], connection);
+      if (referencing.length) {
+        const newUsers = new Set(await this.resources.authorization.holders(principal(to), 'use', connection));
+        for (const conn of referencing) {
+          const revealers = await this.resources.authorization.holders(conn, 'reveal', connection);
+          if (revealers.some(id => !newUsers.has(id)))
+            fail(409, 'in_use', 'This application is used by a connection whose holders would lose access.');
+        }
+      }
+    }
+  }
 
   // Items someone may open that are not sealed for them yet, with keys they have now, which this principal opens and
   // so can seal again. Only those an item is sealed for can seal it, so Foundation lists them; each is sealed on its own.
@@ -191,12 +258,15 @@ export class Custody {
     return this.write(actor, input, transaction, undefined, recipients);
   }
 
-  async transfer(actor: Actor, to: string, input: ProtectedWrite & { version: number }, transaction?: Queryable) {
+  async transfer(actor: Actor, to: string, input: ProtectedWrite & { version: number },
+    options: { transaction?: Queryable; transferId?: string; acceptedBy?: string } = {}) {
     if (input.ownerId !== to) fail(400, 'wrong_content', 'Seal the item for the new owner specified by to.');
-    return this.write(actor, input, transaction, to);
+    return this.write(actor, input, options.transaction, { to, transferId: options.transferId, acceptedBy: options.acceptedBy });
   }
 
-  private async write(actor: Actor, input: ProtectedWrite, transaction?: Queryable, to?: string, given?: Recipient[]) {
+  private async write(actor: Actor, input: ProtectedWrite, transaction?: Queryable,
+    transfer?: { to: string; transferId?: string; acceptedBy?: string }, given?: Recipient[]) {
+    const to = transfer?.to;
     const { id } = input, content = SealedItem.parse(input.content), metadata = this.metadata(content);
     const persist = async (connection: Queryable) => {
       await connection.query('SELECT pg_advisory_xact_lock(736023743)');
@@ -211,16 +281,23 @@ export class Custody {
         await this.resources.authorization.requireResource(actor, current, to ? 'transfer' : 'update', connection);
         if (!to && current.owner_id !== input.ownerId)
           fail(409, 'transfer_required', 'Use POST /api/resources/' + current.id + '/transfer to change the owner.');
-        if (to) await this.resources.principals.get(to, connection);
+        if (to) {
+          await this.resources.principals.get(to, connection);
+          if (!transfer.transferId && !await this.resources.authorization.holds(actor.id, principal(to), 'stands', connection))
+            fail(403, 'forbidden', 'Use a transfer proposal to transfer an item to another owner.');
+        }
         if (current.version !== input.version) fail(409, 'changed', 'This item changed. Reload it before saving.');
         const previous = await this.resources.db.one('SELECT 1 FROM resource_custody WHERE resource_id=$1', [id], connection)
           ? await this.get(id, connection) : undefined;
         if (previous) {
           if (content.revision !== previous.revision + 1) fail(409, 'changed', 'Seal the next revision of this item.');
+          if (to) this.requireEnvelopeOnly(previous, content);
           await this.replacePending(previous, content, id, connection);
         } else if (content.revision !== 1) fail(400, 'invalid_revision', 'Begin a sealed item at revision one.');
         // An item passed on keeps no lines to it: whoever uses what the new owner holds opens it.
         recipients = to ? await this.ownerRecipients(to, connection) : await this.recipients(current, connection);
+        if (to)
+          await this.checkTransferEligibility(current, to, recipients, connection, { crossParty: Boolean(transfer.transferId) });
       } else {
         if (!(await this.resources.authorization.canCreate(actor, input.ownerId, 'item', connection)))
           fail(403, 'forbidden', 'You cannot create this item for this principal.');
@@ -229,8 +306,6 @@ export class Custody {
       }
       this.entered(metadata);
       await this.requireSealedFor(content, given ?? recipients);
-      if (to && current)
-        await this.relations.agree(actor, { kind: 'transfer', itemId: id, to }, this.relations.handing(current, to), connection);
       const data = keptData(metadata, current?.data, input.labels);
       let row: ResourceRow;
       if (current) {
@@ -245,12 +320,17 @@ export class Custody {
         [id, JSON.stringify(content)],
       );
       await this.contents.keep(actor, id, this.apart(content, metadata), connection);
+      if (to && current && current.owner_id !== to)
+        await this.contents.releaseReplacements(id, connection);
       await this.references(actor, id, metadata, connection);
       await this.resources.audit.record(row.owner_id, actor.id, 'resource.protect', id, { revision: content.revision }, connection);
       if (to && current && current.owner_id !== to) {
-        const agreement: Record<string, string> = actor.agreedBy ? { agreedBy: actor.agreedBy } : {};
-        await this.resources.audit.record(to, actor.id, 'resource.receive', id, { from: current.owner_id, ...agreement }, connection);
-        await this.resources.audit.record(current.owner_id, actor.id, 'resource.transfer', id, { to, ...agreement }, connection);
+        const meta: Record<string, string> = {
+          ...(transfer.transferId ? { transferId: transfer.transferId } : {}),
+          ...(transfer.acceptedBy ? { acceptedBy: transfer.acceptedBy } : {}),
+        };
+        await this.resources.audit.record(to, actor.id, 'resource.receive', id, { from: current.owner_id, ...meta }, connection);
+        await this.resources.audit.record(current.owner_id, actor.id, 'resource.transfer', id, { to, ...meta }, connection);
       }
       return row;
     };

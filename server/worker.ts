@@ -47,6 +47,7 @@ export class Worker {
       await this.context.db.pool.query('DELETE FROM sessions WHERE expires_at<now()');
       await this.context.operations.expireAll();
       await this.context.requests.expireAll();
+      await this.context.transfers.expireAll();
     }, 60_000);
   }
   async stop() {
