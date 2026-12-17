@@ -361,6 +361,28 @@ class BrowserTests(unittest.TestCase):
         peer.get_by_role("button", name="内容を表示", exact=True).click()
         expect(peer.get_by_role("textbox", name="value", exact=True)).to_have_value("peer value")
 
+    def test_子宛ての委任を親が承認すると子だけを委任する(self):
+        parent, owner = self.passkey_account("Parent")
+        sender, _ = self.passkey_account("Requester")
+        response = parent.request.post(ORIGIN + f"/api/principals/{owner['id']}/principals",
+                                       data={"name": "Child"}, headers={"origin": ORIGIN})
+        self.assertTrue(response.ok, response.text())
+        child = response.json()
+        response = sender.request.post(ORIGIN + "/api/requests", data={
+            "to": child["id"], "operation": {"name": "relation.draw", "input": {
+                "subjectId": "$requester", "relation": "delegate", "objectId": "$approver"
+            }}
+        }, headers={"origin": ORIGIN})
+        self.assertTrue(response.ok, response.text())
+        parent.goto(response.json()["url"])
+        expect(parent.get_by_text("Child宛ての依頼", exact=True)).to_be_visible()
+        expect(parent.get_by_text("Requesterに、Childが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
+        expect(parent.get_by_text("Requesterに、Parentが所有するリソースの操作を許可します。", exact=True)).to_have_count(0)
+        parent.get_by_role("button", name="承認", exact=True).click()
+        expect(parent.get_by_role("status")).to_have_text("完了")
+        self.assertEqual(sender.request.get(ORIGIN + f"/api/principals/{child['id']}/resources").status, 200)
+        self.assertEqual(sender.request.get(ORIGIN + f"/api/principals/{owner['id']}/resources").status, 403)
+
     def test_委任の依頼の作成元と承認するプリンシパルを確認する(self):
         sender, _ = self.passkey_account("Delegation requester")
         receiver, principal = self.passkey_account("Delegation approver")
@@ -372,7 +394,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(response.ok, response.text())
         asked = response.json()
         sender.goto(asked["url"])
-        expect(sender.get_by_text("Delegation requesterに、承認するプリンシパルが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
+        expect(sender.get_by_text("Delegation requesterに、Delegation approverが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
         receiver.goto(asked["url"])
         expect(receiver.get_by_text("Delegation requesterに、Delegation approverが所有するリソースの操作を許可します。", exact=True)).to_be_visible()
 
@@ -1760,6 +1782,25 @@ class BrowserTests(unittest.TestCase):
         page.get_by_role("button", name="接続する", exact=True).click()
         self.saved_connection(page, "AWS keys")
         self.assertEqual(page.url, path)
+
+    def test_別の利用者の認可応答を接続の開始者に渡さない(self):
+        attacker, principal = self.passkey_account("Connection starter")
+        victim, _ = self.passkey_account("Other user")
+        self.application(attacker, principal, "google:oauth", "google-client", "google-secret")
+        attacker.goto(f"{ORIGIN}/p/{principal['id']}/items/new?as=connection&method=google:oauth")
+        attacker.get_by_role("textbox", name="名前", exact=True).fill("Google account")
+        attacker.get_by_role("textbox", name="スコープ", exact=True).fill("https://www.googleapis.com/auth/gmail.readonly")
+        with attacker.expect_response(lambda r: r.url == ORIGIN + "/api/oauth/relays" and r.request.method == "POST") as registration:
+            attacker.get_by_role("button", name="接続する", exact=True).click()
+        relay = registration.value.json()
+        link = attacker.get_by_role("link", name="サービスで認可する", exact=True)
+        state = parse_qs(urlparse(link.get_attribute("href")).query)["state"][0]
+        victim.goto(ORIGIN + "/oauth/callback?" + urlencode({"state": state, "code": "victim-code"}))
+        expect(victim).to_have_url(ORIGIN + "/connections/complete?error=connection_expired")
+        response = attacker.request.get(ORIGIN + "/api/oauth/relays/" + relay["id"])
+        self.assertTrue(response.ok, response.text())
+        self.assertIsNone(response.json()["sealed"])
+        self.assertIsNone(response.json()["receivedAt"])
 
     def test_Googleの認可で入力したスコープだけを求めてブラウザで交換し接続を保存する(self):
         page, principal = self.passkey_account("Browser authorization owner")

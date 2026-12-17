@@ -72,16 +72,18 @@ export async function clientLoader({ params, request }: PageArgs) {
     if (read.made?.continuation?.id !== continuationId) { progress = null; operationError = read.made?.error?.code ?? null; }
   }
   const { item, made } = read;
-  const current = inputOperation(item, made, account.principal?.id ?? '');
+  const target = item.to ?? (item.canAnswer ? account.principal : null);
+  const targetId = target?.id ?? '';
+  const current = inputOperation(item, made, targetId);
   const { operation } = item;
   const review = item.state === 'pending' && !operation.keyholder;
-  const reviewContext = { approver: item.canAnswer ? account.principal : null, requester: item.from,
+  const reviewContext = { approver: target, self: account.principal, requester: item.from,
     principals: [...account.principals, item.from, ...(item.to ? [item.to] : [])],
     inspect: !!account.principal, signal: request.signal };
   const [inputForm, requestConnection, delegationReview, operationReview] = await Promise.all([
     current && !made?.continuation ? loadOperationForm(current) : null,
     operation.name === 'connection.connect' && item.from.id !== account.principal?.id ? loadRequestConnection({ name: operation.name,
-      input: substitute(operation.input, account.principal?.id ?? '', item.from.id) as OperationCall['input'] }, request.signal) : null,
+      input: substitute(operation.input, targetId, item.from.id) as OperationCall['input'] }, request.signal) : null,
     review ? loadDelegationReview(operation, reviewContext) : null,
     review ? reviewer(reviewContext)(operation.input) : null,
   ]);
@@ -102,10 +104,12 @@ export async function clientAction({ params, request }: PageArgs) {
       else await api('/operations/' + made.id + '/cancel', { method: 'POST', body: {} }, OperationView);
       return readItem(params.id!);
     }
-    const account = await session(), approverId = account.principal!.id, current = inputOperation(item, made, approverId);
+    const account = await session();
+    const targetId = item.to?.id ?? account.principal!.id;
+    const current = inputOperation(item, made, targetId);
     // Entering input and sealing items for someone let in both use the private key, so a passkey opens it first when this
     // browser does not hold it, before anything is answered.
-    if (current || intent === 'approve' && resealing(item)) await requireKeys(approverId);
+    if (current || intent === 'approve' && resealing(item)) await requireKeys(account.principal!.id);
     const data = current ? await loadOperationForm(current) : null;
     const prepared = data ? operationSubmission(data, form) : null;
     const choices = current && prepared
@@ -117,7 +121,7 @@ export async function clientAction({ params, request }: PageArgs) {
         return [input.pointer, String(form.has(key) ? form.get(key) : prepared ? atPointer(prepared.input, input.pointer) ?? '' : '')];
       }));
       await api(path + '/approve', { method: 'POST', body: { values, configuration: choices, code: formText(form, 'code') || undefined } }, RequestView);
-      if (resealing(item)) await resealNow(approverId, params.id!);
+      if (resealing(item)) await resealNow(account.principal!.id, params.id!);
       ({ item, made } = await readItem(params.id!));
     } else if (current && made && Object.keys(choices).length)
       await api('/operations/' + made.id, { method: 'PATCH', body: { values: choices } }, OperationView);
@@ -139,6 +143,7 @@ export default function RequestPage() {
   const result = useActionData<typeof clientAction>(), navigation = useNavigation();
   const { operation } = item, waiting = item.state === 'pending', status = made?.state;
   const active = waiting || status === 'in_progress' || status === 'stopped';
+  const forOther = item.to && item.to.id !== account.principal?.id ? item.to.name : undefined;
   const requester = item.from.id === account.principal?.id;
   const shareUrl = item.url;
   const sealing = useResealing(account.principal?.id);
@@ -231,7 +236,7 @@ export default function RequestPage() {
     {waitingNotice}
   </>;
   if (focusedConnection && requestConnection) return <ConnectionRequestReview title={title}
-    from={waiting ? item.from.name : undefined}
+    from={waiting ? item.from.name : undefined} to={waiting ? forOther : undefined}
     name={requestConnection.name !== service || !waiting ? requestConnection.name : undefined}
     message={waiting ? item.message : undefined}>
     <ErrorNotice error={result && 'error' in result && typeof result.error === 'string' ? result.error : operationError} />
@@ -243,6 +248,7 @@ export default function RequestPage() {
     {['expired', 'withdrawn'].includes(item.state) && item.refreshUrl && <Button variant="ghost" asChild><a href={item.refreshUrl}>{t('askAgain')}</a></Button>}
   </ConnectionRequestReview>;
   const requestSummary = <>
+    {forOther && <p className="font-medium wrap-anywhere">{t('requestFor', { name: forOther })}</p>}
     {waiting && <p className="text-sm text-muted-foreground">{t('requestFrom', { name: item.from.name })}</p>}
     {(done || ended) && <p role="status" className="sr-only">{title}</p>}
     {ended && <p className="font-medium">{operationTitle(operation, i18n.language)}</p>}

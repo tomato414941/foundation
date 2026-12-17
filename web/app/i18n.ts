@@ -2,6 +2,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 
 const words: Record<string, [string, string]> = {
+  requestFor: ['{{name}}宛ての依頼', 'For {{name}}'],
   requestFrom: ['{{name}}からの依頼', 'Requested by {{name}}'],
   request: ['依頼', 'Request'],
   openRequest: ['依頼を開く', 'Open request'],

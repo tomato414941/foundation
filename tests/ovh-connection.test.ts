@@ -32,7 +32,7 @@ test('OVHのブラウザ認可で指定したAPI権限のConsumer Keyを取得�
   const app = await f.saveApp('ovh:consumer_key', 'OVH application', { apiRegion: 'ca' });
   const started = await f.authorize({ methodId: 'ovh:consumer_key', appId: app.id, scopes: selected });
   assert.equal(started.url, 'https://auth.ca.ovhcloud.com/api/auth?credentialToken=test');
-  assert.equal((await f.app.inject('/oauth/callback?' + new URL(redirect).searchParams)).statusCode, 302);
+  assert.equal((await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + new URL(redirect).searchParams })).statusCode, 302);
   const saved = await f.saved(started.flow.id);
   const material = await f.client.connection(saved.id);
   assert.equal(material.appId, app.id); assert.equal(material.fields!.consumerKey, 'approved-consumer');

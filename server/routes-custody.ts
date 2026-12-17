@@ -38,7 +38,10 @@ export async function routesCustody(app: ApiApp, context: Context) {
     .send(Buffer.from(await contents.segment(actor(request), request.params.id, request.params.index))));
   app.post('/api/oauth/relays', {
     schema: { body: P.RegisterRelay, response: { 201: P.OAuthRelay } },
-  }, async (request, reply) => reply.code(201).send(await context.oauthRelays.register(actor(request), request.body)));
+  }, async (request, reply) => {
+    const browser = !request.headers.authorization && Boolean(request.cookies.foundation_session) ? request.browser : null;
+    return reply.code(201).send(await context.oauthRelays.register(actor(request), request.body, browser));
+  });
   app.get('/api/oauth/relays/:id', {
     schema: { params: C.IdParams, response: { 200: P.OAuthRelay } },
   }, request => context.oauthRelays.get(actor(request), request.params.id));

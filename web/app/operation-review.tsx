@@ -38,11 +38,11 @@ const data = new Set(['headers', 'default', 'data', 'settings', 'labels', 'field
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ReviewContext {
-  approver: NamedPrincipal | null; requester?: NamedPrincipal; principals: NamedPrincipal[]; inspect: boolean; signal: AbortSignal;
+  approver: NamedPrincipal | null; self?: NamedPrincipal | null; requester?: NamedPrincipal; principals: NamedPrincipal[]; inspect: boolean; signal: AbortSignal;
 }
 
 // Describes the fields of an input, looking up the items it names at most once each.
-export function reviewer({ approver, requester, principals, inspect, signal }: ReviewContext) {
+export function reviewer({ approver, self, requester, principals, inspect, signal }: ReviewContext) {
   const known = new Map(principals.map(principal => [principal.id, principal]));
   if (requester) known.set(requester.id, requester);
   if (approver) known.set(approver.id, approver);
@@ -51,7 +51,8 @@ export function reviewer({ approver, requester, principals, inspect, signal }: R
     if (error instanceof ApiFailure && [403, 404].includes(error.status)) return null;
     throw error;
   });
-  const principal = (value: NamedPrincipal): ReviewValue => ({ kind: 'principal', name: value.name, approver: value.id === approver?.id });
+  const isSelf = (id: string) => id === (self === undefined ? approver?.id : self?.id);
+  const principal = (value: NamedPrincipal): ReviewValue => ({ kind: 'principal', name: value.name, approver: isSelf(value.id) });
   const item = (id: string) => {
     const found = known.get(id);
     if (found) return Promise.resolve(principal(found));
@@ -66,7 +67,7 @@ export function reviewer({ approver, requester, principals, inspect, signal }: R
   };
   // What the requester passes on keeps its own keys and text; only the participants it names are filled in.
   const passed = (input: JsonValue): ReviewValue => {
-    if (input === '$approver') return approver ? { kind: 'identifier', name: approver.name, id: approver.id, approver: true } : { kind: 'approverId' };
+    if (input === '$approver') return approver ? { kind: 'identifier', name: approver.name, id: approver.id, approver: isSelf(approver.id) } : { kind: 'approverId' };
     if (input === '$requester' && requester) return { kind: 'identifier', name: requester.name, id: requester.id, approver: false };
     if (Array.isArray(input)) return input.length ? { kind: 'list', items: input.map(passed) } : { kind: 'text', text: '[]' };
     if (input && typeof input === 'object') return Object.keys(input).length

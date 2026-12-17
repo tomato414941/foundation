@@ -1,3 +1,4 @@
+import { hash } from '../shared/digest.js';
 import { flowFixture } from './flow-support.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ test('OAuthの認可応答を開始したプリンシパルへ暗号化して中
   const app = await f.saveApp('google:oauth'), started = await f.authorize({ methodId: 'google:oauth', appId: app.id });
   const state = new URL(started.url).searchParams.get('state')!;
   const parameters = new URLSearchParams({ state, code: 'authorization-code', iss: 'https://accounts.google.com' });
-  const callback = await f.app.inject('/oauth/callback?' + parameters);
+  const callback = await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + parameters });
   assert.equal(callback.statusCode, 302);
   assert.equal(callback.headers.location,
     '/connections/complete?' + new URLSearchParams({ flow: started.flow.id, operation: started.flow.operationId }));
@@ -20,9 +21,9 @@ test('OAuthの認可応答を開始したプリンシパルへ暗号化して中
   const result = relayed.json();
   assert.equal(decode(await open(result.sealed, f.owner.keys.privateKey, await thumbprint(f.owner.keys.publicKey), result.context)),
     parameters.toString());
-  assert.equal((await f.app.inject('/oauth/callback?' + parameters)).headers.location, callback.headers.location);
+  assert.equal((await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + parameters })).headers.location, callback.headers.location);
   parameters.set('code', 'another-code');
-  assert.equal((await f.app.inject('/oauth/callback?' + parameters)).headers.location, '/connections/complete?error=connection_expired');
+  assert.equal((await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + parameters })).headers.location, '/connections/complete?error=connection_expired');
   assert.equal((await f.app.inject({ url: '/api/oauth/relays/' + started.flow.id, headers: { authorization: 'Bearer ' + f.stranger.token } })).statusCode, 403);
 });
 
@@ -345,4 +346,65 @@ test('回数の上限を超えた要求を、待つ時間を添えて断る', as
   assert.equal(refused.statusCode, 429, refused.body);
   assert.equal(refused.json().error.code, 'wait_before_retry');
   assert.ok(Number(refused.headers['retry-after']) > 0);
+});
+
+test('OAuthの応答は開始者のセッションと登録したブラウザでのみ受け付ける', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const app = await f.saveApp('google:oauth');
+  const { flow, url } = await f.authorize({ methodId: 'google:oauth', appId: app.id });
+  const state = new URL(url).searchParams.get('state')!;
+  const callback = (cookies: Record<string, string>) => f.app.inject({ cookies, url: '/oauth/callback?state=' + state + '&code=secret' });
+  const sealed = async () => (await f.db.one<{ sealed: unknown }>('SELECT sealed FROM oauth_relays WHERE id=$1', [flow.id]))!.sealed;
+  const reject = async (cookies: Record<string, string>) => {
+    const reply = await callback(cookies);
+    assert.equal(reply.statusCode, 302);
+    assert.equal(reply.headers.location, '/connections/complete?error=connection_expired');
+    assert.equal(await sealed(), null);
+  };
+  await reject({});
+  await reject({ foundation_session: f.stranger.token });
+  const cookies = { foundation_session: f.owner.token, foundation_browser: randomUUID() };
+  const register = async (browser: string) => {
+    const reply = await f.app.inject({ method: 'POST', url: '/api/oauth/relays', headers: { origin: f.config.origin },
+      cookies: { ...cookies, foundation_browser: browser }, payload: { id: flow.id, operationId: flow.operationId,
+        stateDigest: await hash(state), expiresAt: new Date(Date.now() + 60_000).toISOString() } });
+    assert.equal(reply.statusCode, 201, reply.body);
+  };
+  await register(cookies.foundation_browser);
+  await reject({ foundation_session: f.owner.token });
+  await reject({ ...cookies, foundation_browser: randomUUID() });
+  await reject({ ...cookies, foundation_session: f.stranger.token });
+  assert.equal((await callback(cookies)).headers.location, '/connections/complete?flow=' + flow.id + '&operation=' + flow.operationId);
+  const received = await sealed();
+  assert.ok(received);
+  await register(cookies.foundation_browser);
+  assert.deepEqual(await sealed(), received);
+  await register(randomUUID());
+  await reject(cookies);
+});
+
+test('委任を解除した後は委任先が開始した接続に所有者の認可応答を渡さない', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const id = randomUUID(), state = randomUUID(), api = f.api(f.delegate.token);
+  const operation = await api.json<{ id: string }>('/api/operations', { method: 'POST', body: {
+    name: 'connection.connect', input: { ownerId: f.owner.actor.id, methodId: 'google:oauth' },
+    continuation: { kind: 'connection', id } } });
+  await api.json('/api/oauth/relays', { method: 'POST', body: { id, operationId: operation.id,
+    stateDigest: await hash(state), expiresAt: new Date(Date.now() + 60_000).toISOString() } });
+  await f.relations.erase(f.owner.actor, { subjectId: f.delegate.actor.id, relation: 'delegate', objectId: f.owner.actor.id });
+  const reply = await f.app.inject({ url: '/oauth/callback?state=' + state + '&code=secret', cookies: { foundation_session: f.owner.token } });
+  assert.equal(reply.statusCode, 302);
+  assert.equal(reply.headers.location, '/connections/complete?error=connection_expired');
+  assert.equal((await f.db.one<{ sealed: unknown }>('SELECT sealed FROM oauth_relays WHERE id=$1', [id]))!.sealed, null);
+});
+
+test('接続の開始には所有者の作成権限、再接続には正しい所有者と更新権限が必要', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const start = (ownerId: string, connectionId?: string) => f.api(f.stranger.token).json('/api/operations', {
+    method: 'POST', body: { name: 'connection.connect', input: { methodId: 'github:token', ownerId, connectionId },
+      continuation: { kind: 'connection', id: randomUUID() } } });
+  await assert.rejects(start(f.owner.actor.id), { status: 403, code: 'forbidden' });
+  const saved = await f.saveConnection({ methodId: 'github:token', fields: { token: 'owner-token' } });
+  await assert.rejects(start(f.stranger.actor.id, saved.id), { status: 409, code: 'operation_changed' });
+  await assert.rejects(start(f.owner.actor.id, saved.id), { status: 403, code: 'forbidden' });
 });

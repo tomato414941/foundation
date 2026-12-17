@@ -104,8 +104,13 @@ export function defineConnections(definitions: DefinitionRegistry,
         await sameService(z.object({ connectionId: C.Id.optional(), methodId: z.string() }).parse(input));
         return reviewFields(input);
       },
-      resolve: async (_who, input) => {
+      resolve: async (who, input) => {
         catalog.method(input.methodId);
+        if (input.connectionId) {
+          const existing = await resources.get(input.connectionId);
+          if (existing.owner_id !== input.ownerId) fail(409, 'operation_changed', 'Use the owner of this connection.');
+          await resources.authorization.requireResource(who, existing, 'update');
+        } else await resources.authorization.requirePrincipal(who, input.ownerId, 'create_item');
         await sameService(input);
         return reviewFields(input);
       },

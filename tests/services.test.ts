@@ -66,7 +66,7 @@ test('RenderのOAuth応答を端末で交換して利用時に更新し、解除
   if (authorized.kind !== 'authorize') return;
   const url = new URL(authorized.url);
   assert.equal(url.searchParams.get('resource'), 'https://mcp.render.com/mcp');
-  const callback = await f.app.inject({ url: '/oauth/callback?' + new URLSearchParams({
+  const callback = await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + new URLSearchParams({
     state: url.searchParams.get('state')!, code: 'render-code',
   }) });
   assert.equal(callback.statusCode, 302);

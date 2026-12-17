@@ -96,7 +96,7 @@ test('ブラウザの認可応答を暗号化して中継し、別のブラウ�
   const started = await first.perform({ name: 'connection.connect', input: { ownerId: f.owner.actor.id, methodId: 'google:oauth', appId: app.id } });
   if (!('kind' in started) || started.kind !== 'authorize') throw new Error('Expected authorization.');
   const state = new URL(started.url).searchParams.get('state')!;
-  const callback = await f.app.inject('/oauth/callback?state=' + state + '&code=browser-code');
+  const callback = await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?state=' + state + '&code=browser-code' });
   assert.equal(callback.statusCode, 302);
   const row = await f.db.one<{ sealed: unknown }>('SELECT sealed FROM oauth_relays WHERE id=$1', [started.flow.id]);
   assert.ok(row?.sealed);
@@ -122,7 +122,7 @@ test('CLIが必要な認可を同じプリンシパルのCLIで開始し、戻�
   const authorization = await cli.continue(started.flow.operationId);
   if (!('kind' in authorization) || authorization.kind !== 'authorize') throw new Error('Expected authorization.');
   const state = new URL(authorization.url).searchParams.get('state')!;
-  const callback = await f.app.inject('/oauth/callback?state=' + state + '&code=cli-code&iss=' + encodeURIComponent('https://github.com/login/oauth'));
+  const callback = await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?state=' + state + '&code=cli-code&iss=' + encodeURIComponent('https://github.com/login/oauth') });
   assert.equal(callback.statusCode, 302);
   const returning = await client.connections.progress(started.flow.id);
   if (returning.kind !== 'cli') throw new Error('Expected CLI continuation.');
@@ -151,7 +151,7 @@ test('代理のCLIでGitHubの認可応答を受け取り、指定した所有�
   if (!('kind' in started) || started.kind !== 'authorize') throw new Error('Expected authorization.');
   const parameters = new URLSearchParams({ state: new URL(started.url).searchParams.get('state')!,
     code: 'delegate-code', iss: 'https://github.com/login/oauth' });
-  assert.equal((await f.app.inject('/oauth/callback?' + parameters)).statusCode, 302);
+  assert.equal((await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?' + parameters })).statusCode, 302);
   const connected = await cli.connections.progress(started.flow.id);
   if (connected.kind !== 'connected') throw new Error('Expected a saved connection.');
   const saved = await custody.api.json('/api/resources/' + connected.id, {}, Resource);
@@ -185,15 +185,15 @@ test('ブラウザで交換できなかったコードを捨て、CLIで新し�
   const started = await client.perform({ name: 'connection.connect', input: { ownerId: f.owner.actor.id, methodId: 'google:oauth', appId: app.id } });
   if (!('kind' in started) || started.kind !== 'authorize') throw new Error('Expected authorization.');
   const original = new URL(started.url).searchParams.get('state')!;
-  await f.app.inject('/oauth/callback?state=' + original + '&code=used-code');
+  await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?state=' + original + '&code=used-code' });
   const failed = await client.connections.progress(started.flow.id); assert.equal(failed.kind, 'cli');
   const cli = new ConnectionClient(f.client, new RemoteFlowStore(f.client), { async send() { return jsonResponse({ access_token: 'restarted-token', token_type: 'Bearer' }); } }, 'cli');
   const resumed = await cli.progress(started.flow.id);
   if (resumed.kind !== 'authorize') throw new Error('Expected fresh authorization.');
   assert.notEqual(new URL(resumed.url).searchParams.get('state')!, original);
-  const previous = await f.app.inject('/oauth/callback?state=' + original + '&code=used-code');
+  const previous = await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?state=' + original + '&code=used-code' });
   assert.match(previous.headers.location!, /error=connection_expired/);
-  await f.app.inject('/oauth/callback?state=' + new URL(resumed.url).searchParams.get('state')! + '&code=new-code');
+  await f.app.inject({ cookies: { foundation_session: f.owner.token }, url: '/oauth/callback?state=' + new URL(resumed.url).searchParams.get('state')! + '&code=new-code' });
   assert.equal((await cli.progress(started.flow.id)).kind, 'connected');
 });
 

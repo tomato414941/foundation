@@ -649,3 +649,13 @@ test('030 は transfers テーブルを作り、requests.proposal を消し、�
   assert.equal(viewed.name, 'resource.transfer');
   assert.equal(viewed.state, 'succeeded');
 });
+
+test('既存のOAuth中継テーブルにブラウザの照合用の列を追加する', async t => {
+  const f = await fixture(); t.after(f.close);
+  await f.db.pool.query(`DELETE FROM schema_migrations WHERE name='031-oauth-relay-browser';
+    ALTER TABLE oauth_relays DROP COLUMN browser_digest`);
+  await f.db.migrate(f.config, f.bucket);
+  const column = await f.db.one(`SELECT data_type, is_nullable FROM information_schema.columns
+    WHERE table_schema=current_schema() AND table_name='oauth_relays' AND column_name='browser_digest'`);
+  assert.deepEqual(column, { data_type: 'text', is_nullable: 'YES' });
+});

@@ -700,7 +700,7 @@ test('CLIは認可を待っている間にリンクを示し、そのリンク�
   const prompt = await Promise.race([waiting.shown, waiting.finished.then(() => assert.fail('CLI exited before showing the authorization link.'))]);
   const state = new URL(prompt.match(link)![0]).searchParams.get('state');
   assert.ok(state);
-  const reply = await c.app.inject('/oauth/callback?' + new URLSearchParams({ state, error: 'access_denied' }));
+  const reply = await c.app.inject({ cookies: { foundation_session: owner.token }, url: '/oauth/callback?' + new URLSearchParams({ state, error: 'access_denied' }) });
   assert.equal(reply.statusCode, 302);
   const result = await waiting.finished;
   assert.equal(JSON.parse(result.stdout).kind, 'cancelled');

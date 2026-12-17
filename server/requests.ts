@@ -174,6 +174,7 @@ export class Requests {
       if (!attempted || digest((code ?? '').replaceAll('-', '').toUpperCase()) !== row.code_hash) fail(400, 'invalid_code', 'Enter the code shown by the requesting device.');
     }
     const approverId = actor.id;
+    const targetId = row.to_id ?? approverId;
     const approver: Actor = { id: approverId, ...(actor.credentialId ? { credentialId: actor.credentialId } : {}), approvalId: id };
     const operation = snapshot.operation;
     const historyInput = this.definitions.get(operation.name).historyInput?.(operation.input);
@@ -184,7 +185,7 @@ export class Requests {
       try { setPointer(operation.input, field.pointer, values[field.pointer]!); }
       catch { fail(400, 'invalid_pointer', 'The requested input target was not found.'); }
     }
-    operation.input = this.substitute(operation.input, approverId, row.from_id) as Record<string, JsonValue>;
+    operation.input = this.substitute(operation.input, targetId, row.from_id) as Record<string, JsonValue>;
     const configured = Object.keys(configuration).length ? this.definitions.configure(operation, configuration) : operation;
     const { invocation } = await this.definitions.prepareFor(actor, configured);
     const operationId = await this.db.transaction(async connection => {

@@ -29,3 +29,14 @@ test('競合を防ぐための版番号は隠し、処理に渡すデータの�
     { field: 'revision', value: { kind: 'text', text: '4' }, literal: true },
   ] });
 });
+
+test('代理承認では依頼の宛先と自分を区別する', async () => {
+  const child = { id: randomUUID(), name: 'Child' }, parent = approver;
+  const review = reviewer({ approver: child, self: parent, principals: [parent], inspect: false, signal: new AbortController().signal });
+  const items = await review({ ownerId: '$approver', principalId: parent.id, fields: { owner: '$approver' } });
+  assert.deepEqual(field(items, 'ownerId'), { kind: 'principal', name: child.name, approver: false });
+  assert.deepEqual(field(items, 'principalId'), { kind: 'principal', name: parent.name, approver: true });
+  assert.deepEqual(field(items, 'fields'), { kind: 'group', rows: [
+    { field: 'owner', value: { kind: 'identifier', ...child, approver: false }, literal: true },
+  ] });
+});

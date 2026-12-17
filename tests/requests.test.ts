@@ -173,3 +173,26 @@ test('同じ依頼を同時に送っても一件になり、承認者が入力�
   assert.equal((made.result as { name: string }).name, 'Approved project');
   assert.equal((await f.db.all('SELECT id FROM principals WHERE name=$1', ['Approved project'])).length, 1);
 });
+
+test('子宛ての依頼を親が承認しても委任元と新しいプリンシパルや接続の所有者は子になる', async t => {
+  const f = await flowFixture(); t.after(f.close);
+  const parent = f.owner.actor, requester = f.stranger.actor;
+  const child = await f.principals.create('Child', null, parent.id);
+  const approve = async (name: string, input: Record<string, string>) => {
+    const asked = await f.api(f.stranger.token).json('/api/requests', { method: 'POST',
+      body: { to: child.id, operation: { name, input } } }, RequestView);
+    const answer = await f.client.api.json('/api/requests/' + asked.id + '/approve', { method: 'POST', body: {} }, RequestView);
+    assert.equal((await f.db.one<{ answered_by: string }>('SELECT answered_by FROM requests WHERE id=$1', [asked.id]))!.answered_by, parent.id);
+    return answer.performed!;
+  };
+  const created = await approve('principal.create', { ownerId: '$approver', name: 'Grandchild' });
+  const made = await f.client.api.json('/api/operations/' + created.id, {}, OperationView);
+  assert.equal((await f.principals.get((made.result as { id: string }).id)).owner_id, child.id);
+  const connection = await approve('connection.connect', { ownerId: '$approver', methodId: 'github:token', name: 'Child connection' });
+  const saved = await f.operations.continue(connection.id, { fields: { token: 'child-token' } });
+  if (!('kind' in saved) || saved.kind !== 'saved') throw new Error('Expected a saved connection.');
+  assert.equal(saved.resource.ownerId, child.id);
+  await approve('relation.draw', { subjectId: '$requester', relation: 'delegate', objectId: '$approver' });
+  assert.equal(await f.authorization.holds(requester.id, principal(child.id), 'use'), true);
+  assert.equal(await f.authorization.holds(requester.id, principal(parent.id), 'use'), false);
+});

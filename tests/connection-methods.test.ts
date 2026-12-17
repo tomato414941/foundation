@@ -168,7 +168,7 @@ test('汎用OAuthテンプレートはアプリの暗号化側だけにURLを保
   assert.equal(auth.searchParams.get('client_id'), 'generic-client');
   assert.equal(auth.searchParams.get('code_challenge_method'), 'S256');
   assert.ok(auth.searchParams.get('code_challenge'));
-  const callback = await f.app.inject({ method: 'GET',
+  const callback = await f.app.inject({ method: 'GET', cookies: { foundation_session: f.owner.token },
     url: '/oauth/callback?code=generic-code&state=' + encodeURIComponent(auth.searchParams.get('state')!) });
   assert.equal(callback.statusCode, 302, callback.body);
   const finished = await f.saved(started.flow.id);

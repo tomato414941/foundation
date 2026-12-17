@@ -220,6 +220,7 @@ CREATE TABLE oauth_relays (
   operation_id uuid NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
   actor_id uuid NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
   state_digest text NOT NULL UNIQUE,
+  browser_digest text,
   callback_digest text,
   sealed jsonb,
   expires_at timestamptz NOT NULL,
